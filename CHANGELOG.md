@@ -12,7 +12,7 @@ First public version, for Windows.
 - Consoles on ConPTY in a mosaic that arranges itself, with tabs, named consoles and saved folders.
 - Dividers that move together when aligned, or one piece at a time with `Shift`.
 - Consoles that can be dragged to a window of their own and back without interrupting their program.
-- Markdown viewer and editor with live preview, minimap and protection for unsaved changes.
+- Markdown viewer and editor with images, live preview, minimap and protection for unsaved changes.
 - Markdown files and folders that open when dropped on the window.
 - Liquid ASCII blood behind the text, ported from blood-lang.org.
 - Translucent window, English and Spanish, and windows that keep running while they are moved.

@@ -37,3 +37,20 @@ test "a maximized window shrinks under the pointer" {
     let far = under_pointer(1900, 12, SCREEN, 800, 600)
     assert far.x <= 1900 && far.x + far.w >= 1900
 }
+
+@target(os: "windows")
+test "Windows decodes the images of its own and refuses what isn't one" {
+    provide { std.sys.Host, PicturesNative, Pictures.Windows } {
+        let logo = "C:\\Windows\\Web\\Wallpaper\\Windows\\img0.jpg"
+        if std.sys.Fs.exists(logo)? {
+            let .Some(p) = Pictures.decode(logo) else { assert false; return }
+            assert p.w <= 1800 && p.h <= 1800
+            assert p.full_w >= p.w
+            assert p.rgba.len() == p.w * p.h * 4
+            assert p.rgba[3] == 255
+        }
+        assert Pictures.decode("C:\\Windows\\win.ini") is .None
+        assert Pictures.decode("C:\\no\\existe.png") is .None
+        assert Pictures.decode("") is .None
+    }
+}

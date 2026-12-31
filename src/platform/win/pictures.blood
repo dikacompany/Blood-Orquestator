@@ -1,0 +1,30 @@
+namespace orquestator.win
+
+/// Sharp on a wide pane of a dense screen, without keeping a whole photo in memory.
+const LONGEST_SIDE: u32 = 1800
+
+/// Straight RGBA pixels. `full_w` and `full_h` are the size of the image in its file.
+pub struct Pixels { pub w: u64, pub h: u64, pub full_w: u64, pub full_h: u64, pub rgba: Vec<u8> }
+
+pub extern service PicturesNative {
+    fn read(path: [u8], longest: u32, mut out: [u8], mut info: [i32]) -> i32 = "orquestator_picture"
+}
+
+pub service Pictures {
+    /// The first frame of an image file, or `.None` when it can't be shown.
+    fn decode(path: str) -> Option<Pixels>
+}
+
+pub layer Pictures.Windows: Pictures needs { PicturesNative } {
+    fn decode(path: str) -> Option<Pixels> {
+        let info: [i32; 4] = [0; 4]
+        let nothing: Vec<u8> = []
+        if PicturesNative.read(path, LONGEST_SIDE, mut nothing.slice_mut(0, 0), mut info) == 0 { return .None }
+        let (w, h) = (info[2].to_u64(), info[3].to_u64())
+        let rgba = Vec.filled<u8>(w * h * 4, 0)
+        if PicturesNative.read(path, LONGEST_SIDE, mut rgba.slice_mut(0, w * h * 4), mut info) == 0 { return .None }
+        // the file could have changed between the two readings.
+        if info[2].to_u64() != w || info[3].to_u64() != h { return .None }
+        .Some(Pixels { w, h, full_w: info[0].to_u64(), full_h: info[1].to_u64(), rgba: move rgba })
+    }
+}

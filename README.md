@@ -35,7 +35,7 @@ you keep using your other consoles. It is written in [Blood](https://blood-lang.
   Its program is never interrupted.
 - **Folders and names.** Save the folders you use, name each console after its project, and group them
   in tabs.
-- **Markdown viewer and editor**, with live preview and a minimap of the whole document. It follows
+- **Markdown viewer and editor**, with images, live preview and a minimap of the whole document. It follows
   the file when another program changes it, and never overwrites what you haven't saved.
 - **Nothing stops.** Consoles go on while you move or resize the window.
 - **Liquid ASCII blood** flows behind the text, ported from the simulation on blood-lang.org. It follows
@@ -197,7 +197,9 @@ changed.
 - When you close the main window, loose consoles stay open but can no longer be docked.
 - Search and the warning when pasting several lines come from the terminal library and are only in
   English.
-- The Markdown preview doesn't show images or let you select text; in the editor you can.
+- The Markdown preview shows images from your disk, but not from the web, so that opening a document
+  never contacts anyone; those can be opened with a click. SVG isn't supported and GIFs don't move.
+- You can't select text in the preview; in the editor you can.
 - Only UTF-8 files up to 4 MB can be edited. The editor has no search.
 - Open consoles aren't restored the next time you start the program.
 - The current folder is known from the `cmd` prompt. Other shells must announce it with OSC 7 or

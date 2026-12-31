@@ -1,0 +1,99 @@
+namespace orquestator.markdown
+
+/// The value of an attribute in a tag such as `<img src="a.png">`, with or without quotes.
+fn attribute(tag: str, name: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(tag)
+    let from: u64 = 0
+    while from < low.len() {
+        let at = std.text.find_from(low, name, from) ?? low.len()
+        if at >= low.len() { return .None }
+        from = at + name.len()
+        let starts = at > 0 && (low.byte(at - 1) == ' ' || low.byte(at - 1) == '\n' || low.byte(at - 1) == '\t' || low.byte(at - 1) == '"')
+        if !starts || from >= low.len() || low.byte(from) != '=' { continue }
+        let i = from + 1
+        if i >= tag.len() { return .None }
+        let quote = tag.byte(i)
+        let quoted = quote == '"' || quote == '\''
+        if quoted { i += 1 }
+        let end = i
+        while end < tag.len() {
+            let b = tag.byte(end)
+            if if quoted { b == quote } else { b == ' ' || b == '>' || b == '\n' || b == '\t' } { break }
+            end += 1
+        }
+        return .Some(plain(tag[i..end].clone()))
+    }
+    .None
+}
+
+/// The few entities that texts and addresses use.
+fn plain(text: str) -> str {
+    if !text.contains("&") { return text.clone() }
+    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&nbsp;", " ").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+fn tag_name(tag: str) -> str {
+    let low = std.text.ascii_lower_str(tag)
+    let i: u64 = 0
+    while i < low.len() && (low.byte(i) == '/' || (low.byte(i) >= 'a' && low.byte(i) <= 'z') || (low.byte(i) >= '0' && low.byte(i) <= '9')) { i += 1 }
+    low[..i].clone()
+}
+
+/// What a tag means for the text around it. Most mean nothing here and are left out.
+fn SpanReader.take_tag(mut s: SpanReader, tag: str) {
+    let name = tag_name(tag)
+    match name {
+        "img" => {
+            let source = attribute(tag, "src") ?? ""
+            let width = std.num.parse_f64(attribute(tag, "width") ?? "") ?? 0.0
+            s.push_picture(source, attribute(tag, "alt") ?? "", width.to_f32())
+        }
+        "br" | "br/" | "/p" | "/div" | "/tr" | "/li" | "/h1" | "/h2" | "/h3" | "/summary" => s.new_line()
+        "/td" | "/th" => s.push(" ", false)
+        "b" | "strong" | "h1" | "h2" | "h3" | "summary" => s.strong += 1
+        "/b" | "/strong" => s.strong = s.strong.saturating_sub(1)
+        "i" | "em" => s.emphasis += 1
+        "/i" | "/em" => s.emphasis = s.emphasis.saturating_sub(1)
+        "a" => s.link = web_link(attribute(tag, "href") ?? "")
+        "/a" => s.link = .None
+        _ => {}
+    }
+    if name is "/h1" | "/h2" | "/h3" | "/summary" { s.strong = s.strong.saturating_sub(1) }
+}
+
+/// Markdown links are checked by the parser. These aren't, so only the usual ones pass.
+fn web_link(to: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(to)
+    let known = low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:")
+    if to.is_empty() || (low.contains(":") && !known) { .None } else { .Some(to.clone()) }
+}
+
+fn SpanReader.new_line(mut s: SpanReader) {
+    if s.out.is_empty() { return }
+    if !s.out[s.out.len() - 1].text.ends_with("\n") { s.push("\n", false) }
+}
+
+/// Reads the texts and images of a block of HTML. It isn't a browser: the layout is lost.
+fn SpanReader.take_html(mut s: SpanReader, html: str) {
+    let at: u64 = 0
+    while at < html.len() {
+        let open = std.text.find_from(html, "<", at) ?? html.len()
+        let text = html[at..open].clone()
+        if !text.trim().is_empty() {
+            let words = [w.clone() for w in text.replace("\n", " ").split(" ") if !w.is_empty()]
+            s.push(plain(std.text.join(words, " ")), false)
+            if text.ends_with(" ") || text.ends_with("\n") { s.push(" ", false) }
+        }
+        if open >= html.len() { return }
+        if html[open..].starts_with("<!--") {
+            at = (std.text.find_from(html, "-->", open) ?? html.len()) + 3
+            continue
+        }
+        let close = std.text.find_from(html, ">", open) ?? html.len()
+        let tag = html[open + 1..close].clone()
+        at = close + 1
+        let name = tag_name(tag)
+        if name is "script" | "style" { at = std.text.find_from(html, "</$name", at) ?? html.len() }
+        s.take_tag(tag)
+    }
+}

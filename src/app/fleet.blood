@@ -304,7 +304,7 @@ fn Fleet.close_finished(mut f: Fleet) needs { ui.WindowHost, pty.PtySys, std.os.
 
 /// One round for every window. Only the first waits; Windows wakes it for the others too.
 fn Fleet.turn(mut f: Fleet)
-    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.Pictures, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
 {
     let start = std.sys.Clock.now()
     let rest: u64 = if f.carry is .Some(_) || f.grab is .Some(_) { CARRY_WAIT_MS } else { EMPTY_WAIT_MS }

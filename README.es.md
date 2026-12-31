@@ -36,7 +36,7 @@ usando tus otras consolas. Está escrito en [Blood](https://blood-lang.org).
   acoplarla. Su programa no se interrumpe.
 - **Directorios y nombres.** Guarda los directorios que usas, ponle a cada consola el nombre de su
   proyecto y agrúpalas en pestañas.
-- **Visor y editor de Markdown**, con vista previa en vivo y un minimapa de todo el documento. Sigue al
+- **Visor y editor de Markdown**, con imágenes, vista previa en vivo y un minimapa de todo el documento. Sigue al
   archivo cuando otro programa lo cambia y nunca sobrescribe lo que no has guardado.
 - **Nada se detiene.** Las consolas siguen mientras mueves la ventana o cambias su tamaño.
 - **Sangre líquida en ASCII** detrás del texto, adaptada de la simulación de blood-lang.org. Sigue al
@@ -198,7 +198,9 @@ cambió (ambos en inglés).
 - Al cerrar la ventana principal, las consolas sueltas siguen abiertas, pero ya no se pueden acoplar.
 - La búsqueda y el aviso al pegar varias líneas vienen de la librería de terminal y solo están en
   inglés.
-- La vista previa de Markdown no muestra imágenes ni deja seleccionar texto; en el editor sí se puede.
+- La vista previa de Markdown muestra las imágenes de tu disco, pero no las de internet, para que abrir
+  un documento nunca contacte con nadie; esas se abren con un clic. No admite SVG y los GIF no se mueven.
+- En la vista previa no se puede seleccionar texto; en el editor sí.
 - Solo se editan archivos UTF-8 de hasta 4 MB. El editor no tiene búsqueda.
 - Las consolas abiertas no se restauran al volver a abrir el programa.
 - El directorio actual se conoce por el prompt de `cmd`. Otras shells deben anunciarlo con OSC 7 u

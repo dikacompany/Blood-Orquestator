@@ -1,6 +1,10 @@
 namespace orquestator.markdown
 
-/// A stretch of text with the same formatting.
+/// An image in the text. `width` is the one the document asks for, or zero.
+@derive(Eq, Show)
+pub struct Picture { pub source: str, pub width: f32, pub label: str }
+
+/// A stretch of text with the same formatting, or an image, whose text is its description.
 @derive(Eq, Show)
 pub struct Span {
     pub text: str
@@ -9,6 +13,7 @@ pub struct Span {
     pub strike: bool = false
     pub code: bool = false
     pub link: Option<str> = .None
+    pub picture: Option<Picture> = .None
 }
 
 @derive(Copy, Eq, Show)
@@ -82,16 +87,22 @@ fn marker_of(kind: md.ListKind, task: md.TaskState) -> str {
 
 fn lossy(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
 
-/// Splits formatted text into spans. An image shows its description.
-struct SpanReader { image: str, out: Vec<Span>, strong: u64, emphasis: u64, strike: u64, link: Option<str> }
+/// Splits formatted text into spans. `alt` collects the description of an image until it ends.
+struct SpanReader { image: str, source: Option<str>, alt: str, out: Vec<Span>, strong: u64, emphasis: u64, strike: u64, link: Option<str> }
 
-fn SpanReader.new(labels: Labels) -> SpanReader { SpanReader { image: labels.image.clone(), out: [], strong: 0, emphasis: 0, strike: 0, link: .None } }
+fn SpanReader.new(labels: Labels) -> SpanReader { SpanReader { image: labels.image.clone(), source: .None, alt: "", out: [], strong: 0, emphasis: 0, strike: 0, link: .None } }
 
 fn SpanReader.push(mut s: SpanReader, move text: str, code: bool) {
     if text.is_empty() { return }
+    if s.source is .Some(_) { s.alt.push(text); return }
     s.out.push(Span {
         text: move text, strong: s.strong > 0, emphasis: s.emphasis > 0, strike: s.strike > 0, code, link: s.link.clone()
     })
+}
+
+fn SpanReader.push_picture(mut s: SpanReader, source: str, alt: str, width: f32) {
+    if source.is_empty() { return }
+    s.out.push(Span { text: alt.clone(), link: s.link.clone(), picture: .Some(Picture { source: source.clone(), width, label: s.image.clone() }) })
 }
 
 fn nest(depth: u64, open: bool) -> u64 { if open { depth + 1 } else { depth.saturating_sub(1) } }
@@ -108,7 +119,7 @@ fn SpanReader.take(mut s: SpanReader, ev: md.Inline) {
     match ev {
         .Text { text } => s.push(lossy(text), false)
         .Code { text } => s.push(lossy(text), true)
-        .Html { .. } => {}
+        .Html { text } => s.take_html(lossy(text))
         .Autolink { text, safe, .. } => {
             let shown = lossy(text)
             if safe { s.link = .Some(if shown.contains("://") { shown.clone() } else { "https://$shown" }) }
@@ -119,8 +130,10 @@ fn SpanReader.take(mut s: SpanReader, ev: md.Inline) {
         .Close { tag } => s.count(tag, false)
         .Link { dest, safe, .. } => s.link = if safe { .Some(lossy(dest)) } else { .None }
         .EndLink => s.link = .None
-        .Image { .. } => { let tag = "[${s.image}] "; s.push(move tag, true) }
-        .EndImage => {}
+        .Image { dest, .. } => { s.source = .Some(lossy(dest)); s.alt = "" }
+        .EndImage => {
+            if std.mem.replace(mut s.source, .None) is .Some(source) { s.push_picture(source, s.alt.clone(), 0.0) }
+        }
         .Break { kind } => s.push(if kind == .Hard { "\n" } else { " " }, false)
     }
 }
@@ -188,7 +201,14 @@ fn Reader.take(mut r: Reader, batch: md.Batch, labels: Labels, mut inlines: md.I
             .Code { info, text } => r.push(.Code {
                 language: lossy(info.slice(batch.text)).trim(), lines: code_lines(text.slice(batch.text))
             }, false)
-            .Raw { .. } => {}
+            .Raw { text } => {
+                let spans = SpanReader.new(labels)
+                spans.take_html(lossy(text.slice(batch.text)))
+                while !spans.out.is_empty() && spans.out[spans.out.len() - 1].picture is .None && spans.out[spans.out.len() - 1].text.trim().is_empty() {
+                    spans.out.truncate(spans.out.len() - 1)
+                }
+                if !spans.out.is_empty() { r.push(.Text(move spans.out), false) }
+            }
             .Table { text, layout } => r.push(read_table(batch, text.slice(batch.text), layout, labels, mut inlines), false)
         }
     }
@@ -199,4 +219,36 @@ pub fn read(source: str, labels: Labels) -> Vec<Piece> {
     let r = Reader { out: [], list: 0, quote: 0, marker: "" }
     md.parse_events(source, .Gfm) { batch, inlines => r.take(batch, labels, mut inlines) }
     r.out
+}
+
+/// Every image a document shows, in order and without repeating.
+pub fn pictures(pieces: Vec<Piece>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in pieces {
+        match p.content {
+            .Text(spans) | .Heading { spans, .. } => add_pictures(spans, mut out)
+            .Table { rows, .. } => { for r in rows { for c in r.cells { add_pictures(c, mut out) } } }
+            .Code { .. } | .Rule => {}
+        }
+    }
+    out
+}
+
+fn add_pictures(spans: Vec<Span>, mut out: Vec<str>) {
+    for s in spans { if s.picture is .Some(p) { if !out.contains(p.source) { out.push(p.source.clone()) } } }
+}
+
+/// Where an image of `document` is on this disk. Nothing from the network: opening a document must
+/// not tell anyone about it, and a path to another computer would send it the user's credentials.
+pub fn picture_path(document: str, source: str) -> Option<str> {
+    let end = std.num.min(source.find("?") ?? source.len(), source.find("#") ?? source.len())
+    let clean = ""
+    std.url.decode_segment(source[..end].clone(), mut clean) catch { std.Malformed { .. } => { return .None } }
+    let path = clean.replace("/", "\\")
+    if path.is_empty() || path.starts_with("\\") { return .None }
+    let drive = path.len() > 2 && path.byte(1) == ':' && path.byte(2) == '\\'
+    let rest = if drive { path[2..].clone() } else { path.clone() }
+    if rest.contains(":") { return .None }
+    if drive { return .Some(path) }
+    .Some(std.path.join_in(.Windows, std.path.parent_in(.Windows, document) ?? "", path))
 }

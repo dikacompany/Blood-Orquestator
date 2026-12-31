@@ -55,6 +55,7 @@ struct Model {
     desk: orquestator.layout.Desk
     screens: Vec<orquestator.console.Screen> = []
     papers: Vec<Paper> = []
+    gallery: Vec<Shot> = []
     saved: orquestator.store.Saved
     documents: Vec<str> = []
     documents_folder: str = ""

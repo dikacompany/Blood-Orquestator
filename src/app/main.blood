@@ -38,7 +38,7 @@ fn load_settings() -> Loaded needs { orquestator.store.Settings } {
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, orquestator.win.DropsNative, orquestator.win.Drops.Windows, pty.PtySys, std.os.Libc
+        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, orquestator.win.DropsNative, orquestator.win.Drops.Windows, orquestator.win.PicturesNative, orquestator.win.Pictures.Windows, pty.PtySys, std.os.Libc
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio
         orquestator.store.Settings.AppData, orquestator.win.Native, orquestator.win.TitleBar.Windows
     } {

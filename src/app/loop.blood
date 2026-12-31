@@ -47,13 +47,14 @@ fn Host.receive(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.De
 }
 
 /// Rereads the documents on screen that changed, and the list of the focused folder.
-fn Host.check_files(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+fn Host.check_files(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Pictures, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
     if now - h.checked_at < CHECK_NS { return }
     h.checked_at = now
     h.refresh_documents()
     let changed = false
     for p in mut h.model.papers { if p.reload() { changed = true } }
     if changed { h.arrange(now) }
+    h.check_pictures()
 }
 
 fn Host.flow(mut h: Host, now: u64) {
@@ -179,6 +180,7 @@ fn Host.point(mut h: Host) needs { ui.WindowHost } {
 /// How long the window can sleep before something is due.
 fn Host.rest_ms(h: Host, now: u64) -> u64 {
     if h.flooded { return 0 }
+    if h.model.next_missing() is .Some(_) { return 0 }
     if h.model.dirty || h.scene.wants_frame() { return (FRAME_NS - std.num.min(now - h.shown_at, FRAME_NS)) / MS }
     let wait = if h.sessions.is_empty() { EMPTY_WAIT_MS } else if now < h.busy_until { BUSY_WAIT_MS } else { IDLE_WAIT_MS }
     if h.model.saved.blood {
@@ -189,7 +191,7 @@ fn Host.rest_ms(h: Host, now: u64) -> u64 {
 }
 
 fn Host.turn(mut h: Host, rest: u64)
-    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings, orquestator.win.TitleBar }
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings, orquestator.win.TitleBar, orquestator.win.Pictures }
 {
     let count = {
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut h.events, 0, EVENTS)
@@ -204,6 +206,7 @@ fn Host.turn(mut h: Host, rest: u64)
     h.receive(now)
     h.check_files(now)
     h.refresh_previews(now)
+    h.load_picture()
     h.flow(now)
     if !h.model.notice.is_empty() && now >= h.model.notice_until { h.model.notice = ""; h.model.dirty = true }
     if now - h.shown_at >= FRAME_NS { h.ease_ghost(); h.explain(now); h.show(now) }

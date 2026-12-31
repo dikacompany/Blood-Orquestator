@@ -30,11 +30,34 @@ pub enum Fill { Code, Inline, Quote, Rule, Header }
 @derive(Copy, Eq, Show)
 pub struct Panel { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: Fill }
 
+/// The natural size of the images that could be read, in points.
+pub struct Sizes { priv known: Vec<(str, f32, f32)> = [] }
+
+pub fn Sizes.none() -> Sizes { Sizes {} }
+
+pub fn Sizes.add(mut s: Sizes, source: str, w: f32, h: f32) { s.known.push((source.clone(), w, h)) }
+
+/// `.None` while an image isn't loaded, or when it can't be.
+fn Sizes.of(s: Sizes, p: Picture) -> Option<(f32, f32)> {
+    for k in s.known {
+        if k.0 != p.source || k.1 <= 0.0 || k.2 <= 0.0 { continue }
+        return if p.width > 0.0 { .Some((p.width, k.2 * p.width / k.1)) } else { .Some((k.1, k.2)) }
+    }
+    .None
+}
+
+/// An image with its place on the page.
+@derive(Eq, Show)
+pub struct Placed { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub source: str, pub link: Option<str> }
+
 /// A laid-out document. Marks and panels are in reading order, so drawing can stop at the first one
 /// below the window.
-pub struct Page { pub marks: Vec<Mark>, pub panels: Vec<Panel>, pub height: f32 }
+pub struct Page { pub marks: Vec<Mark> = [], pub panels: Vec<Panel> = [], pub pictures: Vec<Placed> = [], pub height: f32 = 0.0 }
 
 pub fn Page.link_at(p: Page, x: f32, y: f32) -> Option<str> {
+    for i in p.pictures {
+        if i.link is .Some(to) { if x >= i.x && x < i.x + i.w && y >= i.y && y < i.y + i.h { return .Some(to.clone()) } }
+    }
     for m in p.marks {
         if m.link is .Some(to) {
             if x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h { return .Some(to.clone()) }
@@ -70,17 +93,22 @@ fn char_end(text: str, at: u64) -> u64 {
 
 /// Writes words from left to right inside a column, starting a new line when one doesn't fit.
 @derive(Copy)
-struct Pen { left: f32, right: f32, x: f32, y: f32, line: f32, first: u64 }
+/// `under` is true right below a large image, where a line hasn't begun yet.
+struct Pen { left: f32, right: f32, x: f32, y: f32, line: f32, first: u64, under: bool = false }
 
-fn Page.write(mut p: Page, mut pen: Pen, spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) {
+fn Page.write(mut p: Page, mut pen: Pen, spans: Vec<Span>, base: Look, sizes: Sizes, measure: (str, Look) -> f32) {
     for s in spans {
+        if s.picture is .Some(picture) {
+            if sizes.of(picture) is .Some((w, h)) { p.show(mut pen, picture, s.link, w, h) } else { p.write(mut pen, described(s, picture), base, sizes, measure) }
+            continue
+        }
         let look = look_of(s, base)
         let at: u64 = 0
         while at < s.text.len() {
             let end = next_word(s.text, at)
             let word = s.text[at..end].clone()
             at = end
-            if word == "\n" { pen.x = pen.left; pen.y += pen.line; continue }
+            if word == "\n" { if !pen.under { pen.x = pen.left; pen.y += pen.line }; pen.under = false; continue }
             let shown = if pen.x == pen.left { word.trim() } else { word.clone() }
             if shown.is_empty() { continue }
             let w = measure(shown, look)
@@ -89,13 +117,36 @@ fn Page.write(mut p: Page, mut pen: Pen, spans: Vec<Span>, base: Look, measure: 
             let bare = word.trim()
             let whole = measure(bare, look)
             if bare.is_empty() { continue }
-            if pen.x + whole <= pen.right { p.put(mut pen, bare, whole, look, s) } else { p.chop(mut pen, bare, look, s, measure) }
+            if pen.x + whole <= pen.right { p.put(mut pen, bare, whole, look, s) } else { p.chop(mut pen, bare, look, s, sizes, measure) }
         }
     }
 }
 
+/// What takes the place of an image that can't be shown. One on the web can be opened from it.
+fn described(s: Span, picture: Picture) -> Vec<Span> {
+    let link: Option<str> = if s.link is .Some(to) { .Some(to.clone()) } else if picture.source.contains("://") { web_link(picture.source) } else { .None }
+    let text = if s.text.is_empty() { picture.source.clone() } else { s.text.clone() }
+    [Span { text: "[${picture.label}] ", code: true }, Span { text: move text, link: move link }, Span { text: " " }]
+}
+
+const PICTURE_GAP: f32 = 6.0
+
+/// A small image goes in the line like a word. A larger one takes the whole width it needs.
+fn Page.show(mut p: Page, mut pen: Pen, picture: Picture, link: Option<str>, natural_w: f32, natural_h: f32) {
+    let room = std.f32.max(pen.right - pen.left, 1.0)
+    let w = std.f32.min(natural_w, room)
+    let h = natural_h * w / natural_w
+    let small = h <= pen.line * 1.6
+    if pen.x > pen.left && (!small || pen.x + w > pen.right) { pen.x = pen.left; pen.y += pen.line }
+    let y = if small { pen.y + (pen.line - h) * 0.5 } else { pen.y }
+    p.pictures.push(Placed { x: pen.x, y, w, h, source: picture.source.clone(), link: link.clone() })
+    if small { pen.x += w + PICTURE_GAP; pen.under = false; return }
+    pen.y += h + PICTURE_GAP
+    pen.under = true
+}
+
 /// Breaks a word longer than the column, such as a long address.
-fn Page.chop(mut p: Page, mut pen: Pen, word: str, look: Look, s: Span, measure: (str, Look) -> f32) {
+fn Page.chop(mut p: Page, mut pen: Pen, word: str, look: Look, s: Span, sizes: Sizes, measure: (str, Look) -> f32) {
     let start: u64 = 0
     while start < word.len() {
         let end = char_end(word, start)
@@ -114,6 +165,7 @@ fn Page.chop(mut p: Page, mut pen: Pen, word: str, look: Look, s: Span, measure:
 
 /// Joins the word to the one before it when they look the same, to draw a line in few pieces.
 fn Page.put(mut p: Page, mut pen: Pen, word: str, w: f32, look: Look, s: Span) {
+    pen.under = false
     let n = p.marks.len()
     if n > pen.first {
         let same = p.marks[n - 1].look == look && p.marks[n - 1].y == pen.y && p.marks[n - 1].link == s.link
@@ -131,10 +183,10 @@ fn Page.put(mut p: Page, mut pen: Pen, word: str, w: f32, look: Look, s: Span) {
 }
 
 /// Lays spans out in a column and returns where the next thing goes.
-fn Page.flow(mut p: Page, spans: Vec<Span>, x: f32, w: f32, y: f32, base: Look, measure: (str, Look) -> f32) -> f32 {
+fn Page.flow(mut p: Page, spans: Vec<Span>, x: f32, w: f32, y: f32, base: Look, sizes: Sizes, measure: (str, Look) -> f32) -> f32 {
     let pen = Pen { left: x, right: x + w, x, y, line: base.size * LEADING, first: p.marks.len() }
-    p.write(mut pen, spans, base, measure)
-    pen.y + pen.line
+    p.write(mut pen, spans, base, sizes, measure)
+    if pen.under { pen.y } else { pen.y + pen.line }
 }
 
 fn tone_ink(t: syntax.Tone) -> Ink {
@@ -148,7 +200,7 @@ fn tone_ink(t: syntax.Tone) -> Ink {
 }
 
 /// Long lines continue below instead of leaving the box.
-fn Page.code(mut p: Page, language: str, lines: Vec<str>, x: f32, w: f32, y: f32, measure: (str, Look) -> f32) -> f32 {
+fn Page.code(mut p: Page, language: str, lines: Vec<str>, x: f32, w: f32, y: f32, sizes: Sizes, measure: (str, Look) -> f32) -> f32 {
     let line_h = CODE_PT * 1.5f32
     let slot = p.panels.len()
     p.panels.push(Panel { x, y, w, h: 0.0, fill: .Code })
@@ -196,16 +248,20 @@ fn Page.code(mut p: Page, language: str, lines: Vec<str>, x: f32, w: f32, y: f32
     y + p.panels[slot].h
 }
 
-fn natural_width(spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) -> f32 {
+fn natural_width(spans: Vec<Span>, base: Look, sizes: Sizes, measure: (str, Look) -> f32) -> f32 {
     let w: f32 = 0.0
-    for s in spans { w += measure(s.text, look_of(s, base)) }
+    for s in spans {
+        if s.picture is .Some(p) { if sizes.of(p) is .Some((pw, _)) { w += pw + PICTURE_GAP; continue } }
+        w += measure(s.text, look_of(s, base))
+    }
     w
 }
 
 /// The widest word, which is as narrow as a column can be without breaking it.
-fn word_width(spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) -> f32 {
+fn word_width(spans: Vec<Span>, base: Look, sizes: Sizes, measure: (str, Look) -> f32) -> f32 {
     let most: f32 = 0.0
     for s in spans {
+        if s.picture is .Some(p) { if sizes.of(p) is .Some((pw, _)) { most = std.f32.max(most, std.f32.min(pw, 120.0)); continue } }
         let look = look_of(s, base)
         for word in s.text.split(" ") { most = std.f32.max(most, measure(word, look)) }
     }
@@ -220,13 +276,13 @@ fn sum(widths: Vec<f32>) -> f32 {
 
 /// Columns take the width they want. When they don't fit, the ones with long texts give way first,
 /// and words only break if there is no room even for that.
-fn column_widths(rows: Vec<Row>, columns: u64, w: f32, base: Look, measure: (str, Look) -> f32) -> Vec<f32> {
+fn column_widths(rows: Vec<Row>, columns: u64, w: f32, base: Look, sizes: Sizes, measure: (str, Look) -> f32) -> Vec<f32> {
     let want = Vec.filled<f32>(columns, MIN_COLUMN)
     let least = Vec.filled<f32>(columns, MIN_COLUMN)
     for r in rows {
         for i in 0..std.num.min(columns, r.cells.len()) {
-            want[i] = std.f32.max(want[i], natural_width(r.cells[i], base, measure) + CELL_PAD * 2.0 + 1.0)
-            least[i] = std.f32.max(least[i], word_width(r.cells[i], base, measure) + CELL_PAD * 2.0 + 1.0)
+            want[i] = std.f32.max(want[i], natural_width(r.cells[i], base, sizes, measure) + CELL_PAD * 2.0 + 1.0)
+            least[i] = std.f32.max(least[i], word_width(r.cells[i], base, sizes, measure) + CELL_PAD * 2.0 + 1.0)
         }
     }
     let (wanted, needed) = (sum(want), sum(least))
@@ -236,10 +292,10 @@ fn column_widths(rows: Vec<Row>, columns: u64, w: f32, base: Look, measure: (str
     [least[i] + (want[i] - least[i]) * share for i in 0..columns]
 }
 
-fn Page.table(mut p: Page, aligns: Vec<Align>, rows: Vec<Row>, x: f32, w: f32, top: f32, measure: (str, Look) -> f32) -> f32 {
+fn Page.table(mut p: Page, aligns: Vec<Align>, rows: Vec<Row>, x: f32, w: f32, top: f32, sizes: Sizes, measure: (str, Look) -> f32) -> f32 {
     let body = Look { size: BODY_PT - 1.0f32, face: .Body, ink: .Text }
     let head = Look { face: .Bold, ink: .Heading, ..body }
-    let widths = column_widths(rows, aligns.len(), w, head, measure)
+    let widths = column_widths(rows, aligns.len(), w, head, sizes, measure)
     let total: f32 = 0.0
     for c in widths { total += c }
     let y = top
@@ -251,11 +307,11 @@ fn Page.table(mut p: Page, aligns: Vec<Align>, rows: Vec<Row>, x: f32, w: f32, t
         let left = x
         for c in 0..aligns.len() {
             let inner = std.f32.max(widths[c] - CELL_PAD * 2.0, 1.0)
-            let spare = inner - natural_width(rows[i].cells[c], base, measure)
+            let spare = inner - natural_width(rows[i].cells[c], base, sizes, measure)
             let shift = if spare <= 0.0 { 0.0 } else {
                 match aligns[c] { .Left => 0.0, .Center => spare * 0.5, .Right => spare }
             }
-            let end = p.flow(rows[i].cells[c], left + CELL_PAD + shift, inner - shift, y + CELL_PAD * 0.5, base, measure)
+            let end = p.flow(rows[i].cells[c], left + CELL_PAD + shift, inner - shift, y + CELL_PAD * 0.5, base, sizes, measure)
             bottom = std.f32.max(bottom, end + CELL_PAD * 0.5)
             left += widths[c]
         }
@@ -268,8 +324,8 @@ fn Page.table(mut p: Page, aligns: Vec<Align>, rows: Vec<Row>, x: f32, w: f32, t
 }
 
 /// Lays `pieces` out in a column `width` wide. `measure` gives the width of a text in points.
-pub fn typeset(pieces: Vec<Piece>, width: f32, measure: (str, Look) -> f32) -> Page {
-    let p = Page { marks: [], panels: [], height: 0.0 }
+pub fn typeset(pieces: Vec<Piece>, width: f32, sizes: Sizes, measure: (str, Look) -> f32) -> Page {
+    let p = Page {}
     let y: f32 = 0.0
     for i in 0..pieces.len() {
         let piece: view Piece = pieces[i]
@@ -290,12 +346,12 @@ pub fn typeset(pieces: Vec<Piece>, width: f32, measure: (str, Look) -> f32) -> P
             .Heading { level, spans } => {
                 let rank = std.num.clamp(level, 1, 6)
                 if i > 0 { y += BLOCK_GAP * 0.7 }
-                y = p.flow(spans, x, w, y, Look { size: HEADING_PT[rank - 1], face: .Bold, ink: .Heading }, measure)
+                y = p.flow(spans, x, w, y, Look { size: HEADING_PT[rank - 1], face: .Bold, ink: .Heading }, sizes, measure)
                 if rank <= 2 { p.panels.push(Panel { x, y: y + 3.0, w, h: 1.0, fill: .Rule }); y += 5.0 }
             }
-            .Text(spans) => y = p.flow(spans, x, w, y, base, measure)
-            .Code { language, lines } => y = p.code(language, lines, x, w, y, measure)
-            .Table { aligns, rows } => y = p.table(aligns, rows, x, w, y, measure)
+            .Text(spans) => y = p.flow(spans, x, w, y, base, sizes, measure)
+            .Code { language, lines } => y = p.code(language, lines, x, w, y, sizes, measure)
+            .Table { aligns, rows } => y = p.table(aligns, rows, x, w, y, sizes, measure)
             .Rule => { p.panels.push(Panel { x, y: y + 4.0, w, h: 1.0, fill: .Rule }); y += 9.0 }
         }
         for q in 0..piece.quote {

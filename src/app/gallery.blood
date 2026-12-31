@@ -1,0 +1,100 @@
+namespace orquestator.app
+
+/// An image of a document in this window. It stays listed when it can't be read, so that it isn't
+/// tried again until its file changes.
+struct Shot { path: str, stamp: Option<orquestator.store.Stamp>, id: ui.ImageId, w: f32, h: f32 }
+
+/// The window can hold a thousand images; consoles use some for their own graphics.
+const MAX_SHOTS: u64 = 300
+
+fn Model.shot(m: Model, path: str) -> Option<u64> {
+    for i in 0..m.gallery.len() { if m.gallery[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// The first image that a document on screen shows and that isn't loaded yet.
+fn Model.next_missing(m: Model) -> Option<str> {
+    if m.gallery.len() >= MAX_SHOTS { return .None }
+    for p in m.papers {
+        if m.solved.rect_of(p.id) is .None { continue }
+        for s in p.sources { if m.shot(s.1) is .None { return .Some(s.1.clone()) } }
+    }
+    .None
+}
+
+/// Loads one image per round, so that a document with many appears at once and fills in.
+fn Host.load_picture(mut h: Host) needs { ui.WindowHost, orquestator.win.Pictures, std.sys.Fs } {
+    let .Some(path) = h.model.next_missing() else { return }
+    h.read_picture(path, ui.ImageId.none())
+    h.place_pictures(path)
+}
+
+/// `into` is the image it replaces, if there was one.
+fn Host.read_picture(mut h: Host, path: str, into: ui.ImageId) needs { ui.WindowHost, orquestator.win.Pictures, std.sys.Fs } {
+    let shot = Shot { path: path.clone(), stamp: orquestator.store.stamp(path), id: into, w: 0.0, h: 0.0 }
+    if orquestator.win.Pictures.decode(path) is .Some(p) {
+        shot.id = h.window.replace_image(into, p.rgba, p.w, p.h)
+        if !shot.id.is_none() { shot.w = p.full_w.to_f32(); shot.h = p.full_h.to_f32() }
+    }
+    if h.model.shot(path) is .Some(i) { h.model.gallery[i] = move shot } else { h.model.gallery.push(move shot) }
+}
+
+/// Lays out again the documents that show `path`, now that its size is known.
+fn Host.place_pictures(mut h: Host, path: str) needs { ui.WindowHost } {
+    for i in 0..h.model.papers.len() {
+        let shows = false
+        for s in h.model.papers[i].sources { if s.1 == path { shows = true } }
+        if !shows { continue }
+        h.model.papers[i].sizes = h.model.sizes_for(h.model.papers[i])
+        h.model.papers[i].width = 0.0
+        if h.model.solved.rect_of(h.model.papers[i].id) is .Some(r) {
+            let b = h.model.body(r)
+            h.model.papers[i].fit(h.window, h.model.type, b.w, b.h)
+        }
+        h.model.dirty = true
+    }
+}
+
+fn Model.sizes_for(m: Model, p: Paper) -> orquestator.markdown.Sizes {
+    let sizes = orquestator.markdown.Sizes.none()
+    for s in p.sources { if m.shot(s.1) is .Some(i) { sizes.add(s.0, m.gallery[i].w, m.gallery[i].h) } }
+    sizes
+}
+
+/// Reads again the images whose file changed, and lets go of those no document shows.
+fn Host.check_pictures(mut h: Host) needs { ui.WindowHost, orquestator.win.Pictures, std.sys.Fs } {
+    let i: u64 = 0
+    while i < h.model.gallery.len() {
+        let path = h.model.gallery[i].path.clone()
+        let used = false
+        for p in h.model.papers { for s in p.sources { if s.1 == path { used = true } } }
+        if !used {
+            if !h.model.gallery[i].id.is_none() { h.window.release_image(h.model.gallery[i].id) }
+            let _ = h.model.gallery.try_remove(i)
+            continue
+        }
+        if orquestator.store.stamp(path) != h.model.gallery[i].stamp {
+            h.read_picture(path, h.model.gallery[i].id)
+            h.place_pictures(path)
+        }
+        i += 1
+    }
+}
+
+/// Draws the images of a page. Each one hangs from the top of the pane, which lets it be cut by
+/// either edge while it scrolls.
+fn draw_pictures(m: Model, p: Paper, left: f32, top: f32, h: f32, mut v: ui.View<Input>) {
+    for i in 0..p.page.pictures.len() {
+        let pic: view orquestator.markdown.Placed = p.page.pictures[i]
+        let y = pic.y + top
+        if y + pic.h < 0.0 || y > h { continue }
+        let .Some(path) = p.path_of(pic.source) else { continue }
+        let .Some(at) = m.shot(path) else { continue }
+        if m.gallery[at].id.is_none() { continue }
+        v.row_at("picture", i, ui.Box { h: .Fill, pad: ui.Insets { left: left + pic.x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.list("hang", ui.Box { w: .Fixed { pt: pic.w }, h: .Fill }, ui.ListAt { end: 1, count: 1, top: y, ..ui.ListAt.none() }) { mut v =>
+                v.image("image", ui.Size { w: pic.w, h: pic.h }, m.gallery[at].id)
+            }
+        }
+    }
+}

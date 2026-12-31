@@ -47,7 +47,7 @@ test "tables have a header and aligned columns" {
 
 test "text wraps inside the column and nothing is lost" {
     let source = "uno dos tres cuatro cinco seis siete ocho nueve diez"
-    let p = typeset(read(source, Labels {}), 120.0, mono)
+    let p = typeset(read(source, Labels {}), 120.0, Sizes {}, mono)
     assert p.marks.len() > 2
     for m in p.marks { assert m.x + m.w <= 120.5 }
     let joined: Vec<str> = [m.text.trim() for m in p.marks]
@@ -55,13 +55,13 @@ test "text wraps inside the column and nothing is lost" {
 }
 
 test "a word longer than the column is broken between characters" {
-    let p = typeset(read("ñandúñandúñandúñandúñandúñandú", Labels {}), 60.0, mono)
+    let p = typeset(read("ñandúñandúñandúñandúñandúñandú", Labels {}), 60.0, Sizes {}, mono)
     assert p.marks.len() > 1
     assert shown(p).replace("|", "") == "ñandúñandúñandúñandúñandúñandú"
 }
 
 test "links can be found where they are drawn" {
-    let p = typeset(read("see [docs](README.md) now", Labels {}), 400.0, mono)
+    let p = typeset(read("see [docs](README.md) now", Labels {}), 400.0, Sizes {}, mono)
     let hit = p.marks[1]
     assert p.link_at(hit.x + 1.0, hit.y + 2.0) == .Some("README.md")
     assert p.link_at(399.0, hit.y) is .None
@@ -75,13 +75,13 @@ test "GitHub alerts get a title" {
 }
 
 test "the background of inline code covers all its words" {
-    let p = typeset(read("run `blood check all` now", Labels {}), 600.0, mono)
+    let p = typeset(read("run `blood check all` now", Labels {}), 600.0, Sizes {}, mono)
     let panel = p.panels[0]
     assert panel.w == p.marks[1].w
 }
 
 test "long code lines stay inside their box" {
-    let p = typeset(read("```\nuno dos tres cuatro cinco seis siete ocho nueve_diez_once_doce_trece_catorce\ncorta\n```", Labels {}), 180.0, mono)
+    let p = typeset(read("```\nuno dos tres cuatro cinco seis siete ocho nueve_diez_once_doce_trece_catorce\ncorta\n```", Labels {}), 180.0, Sizes {}, mono)
     let last = p.marks[p.marks.len() - 1]
     for m in p.marks { assert m.x + m.w <= 180.0 }
     assert last.text == "corta"
@@ -90,7 +90,7 @@ test "long code lines stay inside their box" {
 }
 
 test "a table gives up long texts before breaking words" {
-    let p = typeset(read("| name | text |\n|---|---|\n| editor | una frase bastante larga para que tenga que partirse en varias filas |\n", Labels {}), 200.0, mono)
+    let p = typeset(read("| name | text |\n|---|---|\n| editor | una frase bastante larga para que tenga que partirse en varias filas |\n", Labels {}), 200.0, Sizes {}, mono)
     let whole = false
     for m in p.marks { if m.text == "editor" { whole = true }; assert m.x + m.w <= 200.5 }
     assert whole
@@ -100,7 +100,57 @@ test "any text can be read and laid out" (seed: u64, mut tape: std.Tape) {
     let parts: [str; 14] = ["# ", "- ", "> ", "```\n", "|a|b|\n|-|-|\n", "**", "`", "[x](y)", "\n\n", "ñ", "\t", "word ", "1. ", "---\n"]
     let source: str = ""
     for _ in 0..60u64 { source.push(parts[tape.pick(14)]) }
-    let p = typeset(read(source, Labels {}), 200.0, mono)
+    let p = typeset(read(source, Labels {}), 200.0, Sizes {}, mono)
     assert p.height >= 0.0
     let _ = seed
+}
+
+test "images are placed where they go, whatever they are written with" {
+    let sizes = Sizes {}
+    sizes.add("a.png", 400.0, 200.0)
+    sizes.add("icon.png", 16.0, 16.0)
+    let d = read("antes\n\n![una foto](a.png)\n\ncon ![i](icon.png) texto\n\n<div align=\"center\">\n<img src=\"a.png\" alt=\"x\" width=\"100\">\n<b>pie</b>\n</div>\n", Labels {})
+    assert pictures(d) == ["a.png", "icon.png"]
+    let p = typeset(d, 200.0, sizes, mono)
+    assert p.pictures.len() == 3
+    assert p.pictures[0].w == 200.0 && p.pictures[0].h == 100.0
+    assert p.pictures[1].w == 16.0
+    assert p.pictures[2].w == 100.0 && p.pictures[2].h == 50.0
+    assert !shown(p).contains("[image]")
+    assert shown(p).contains("pie")
+    // nothing is written over an image.
+    for m in p.marks { for i in p.pictures { assert i.h < 30.0 || m.y >= i.y + i.h || m.y + m.h <= i.y + 0.1 } }
+}
+
+test "an image that can't be shown says so, and one on the web can be opened" {
+    let p = typeset(read("![logo](https://x.org/a.png) ![falta](no.png)", Labels {}), 900.0, Sizes {}, mono)
+    assert p.pictures.is_empty()
+    assert shown(p).contains("logo") && shown(p).contains("falta")
+    let web = false
+    for m in p.marks { if m.link == .Some("https://x.org/a.png") { web = true } }
+    assert web
+}
+
+test "a linked image is a link" {
+    let sizes = Sizes {}
+    sizes.add("a.png", 50.0, 50.0)
+    let p = typeset(read("[![x](a.png)](https://blood-lang.org)", Labels {}), 300.0, sizes, mono)
+    assert p.link_at(10.0, 10.0) == .Some("https://blood-lang.org")
+}
+
+test "images come only from this disk" {
+    let doc = "C:\\work\\README.md"
+    assert picture_path(doc, "docs/a%20b.png?raw=true") == .Some("C:\\work\\docs\\a b.png")
+    assert picture_path(doc, "D:/fotos/a.png") == .Some("D:\\fotos\\a.png")
+    for bad in ["https://x.org/a.png", "//server/share/a.png", "\\\\server\\share\\a.png", "%5C%5Cserver/a.png", "file://server/a.png", "file:///C:/a.png", "data:image/png;base64,AA", "a.png:stream", "/etc/a.png", ""] {
+        assert picture_path(doc, bad) is .None
+    }
+}
+
+test "HTML that isn't text or images is left out" {
+    let d = read("<!-- <img src=\"no.png\"> -->\n<script>var x = '<img src=no.png>'</script>\n\n<p>uno &amp; <a href=\"javascript:x\">dos</a><br>tres</p>\n", Labels {})
+    assert pictures(d).is_empty()
+    let p = typeset(d, 400.0, Sizes {}, mono)
+    assert shown(p).contains("uno & dos")
+    for m in p.marks { assert m.link is .None }
 }

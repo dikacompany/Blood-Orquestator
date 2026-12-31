@@ -23,7 +23,7 @@ layer Desk1: orquestator.win.Screens, Hand {
     fn fade(_host: u64, _alpha: f32) {}
 }
 
-layer Quiet: orquestator.win.Drops, orquestator.win.Placement, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+layer Quiet: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.Placement, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
     fn watch(_host: u64, _on: bool) {}
     fn grabbed(_host: u64) -> Option<orquestator.win.Grip> { .None }
     fn place(_host: u64, _to: orquestator.win.Frame) {}
@@ -31,6 +31,7 @@ layer Quiet: orquestator.win.Drops, orquestator.win.Placement, orquestator.win.D
     fn is_maximized(_host: u64) -> bool { false }
     fn maximize(_host: u64, _on: bool) {}
     fn see_through(_host: u64, _on: bool) {}
+    fn decode(_path: str) -> Option<orquestator.win.Pixels> { .None }
     fn accept(_host: u64) {}
     fn take(_host: u64) -> Vec<str> { [] }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
@@ -57,7 +58,7 @@ fn text_of(h: Host) -> str {
 
 /// Turns the fleet until some window shows `want`.
 fn wait_text(mut f: Fleet, want: str) -> bool
-    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.Pictures, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
 {
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < LIMIT_NS {
@@ -328,7 +329,8 @@ layer OneScreen: orquestator.win.Screens, orquestator.win.Placement, Mover {
     fn see_through(_host: u64, _on: bool) {}
 }
 
-layer Still: orquestator.win.Drops, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+layer Still: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+    fn decode(_path: str) -> Option<orquestator.win.Pixels> { .None }
     fn accept(_host: u64) {}
     fn take(_host: u64) -> Vec<str> { [] }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
@@ -439,5 +441,51 @@ test "dropped Markdown opens once, folders open consoles and the rest is refused
         assert once
         assert refused
         assert console
+    }
+}
+
+layer Painter: orquestator.win.Pictures {
+    fn decode(path: str) -> Option<orquestator.win.Pixels> {
+        if !path.ends_with(".png") { return .None }
+        .Some(orquestator.win.Pixels { w: 2, h: 1, full_w: 400, full_h: 200, rgba: [255, 0, 0, 255, 0, 255, 0, 255] })
+    }
+}
+
+@target(os: "windows")
+test "images load one by one, are laid out with their size and let go when unused" {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Painter, orquestator.win.Native, orquestator.win.ShellNative, orquestator.win.Desktop.Windows } {
+        let dir = std.r#test.TempDir.with_prefix("orq")?
+        let base = dir.path().clone()
+        let ready = orquestator.store.write_document("$base\\a.md", "![una](uno.png)\n\n![dos](dos.png)\n\n![no](roto.jpg)\n")
+            && orquestator.store.write_document("$base\\uno.png", "x")
+        let h = Host.open(Opening {
+            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+        }, orquestator.store.Saved { blood: false })
+        h.open_document("$base\\a.md", 0)
+        let before = h.model.papers[0].page.pictures.len()
+        h.load_picture()
+        let first = h.model.papers[0].page.pictures.len()
+        h.load_picture()
+        h.load_picture()
+        let rest = h.model.papers[0].page.pictures.len()
+        let settled = h.model.next_missing() is .None && h.model.gallery.len() == 3
+        h.show(1000000000)
+        let written = orquestator.store.write_document("$base\\uno.png", "otro contenido")
+        let old = h.model.gallery[0].stamp
+        h.check_pictures()
+        let again = h.model.gallery[0].stamp != old && h.model.gallery.len() == 3
+        h.drop_pane(h.model.papers[0].id)
+        h.check_pictures()
+        let empty = h.model.gallery.is_empty()
+        h.close()
+        dir.close()?
+        assert ready
+        assert before == 0
+        assert first == 1
+        assert rest == 2
+        assert settled
+        assert written
+        assert again
+        assert empty
     }
 }

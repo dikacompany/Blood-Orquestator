@@ -11,6 +11,9 @@ struct Paper {
     path: str
     pieces: Vec<orquestator.markdown.Piece>
     page: orquestator.markdown.Page
+    /// The images it shows: what the document calls each one and its file.
+    sources: Vec<(str, str)> = []
+    sizes: orquestator.markdown.Sizes = orquestator.markdown.Sizes.none()
     /// The page reduced to bars, for the minimap.
     outline: Vec<orquestator.minimap.Bar> = []
     width: f32 = 0.0
@@ -44,7 +47,7 @@ fn labels_of(w: orquestator.words.Words) -> orquestator.markdown.Labels {
 }
 
 fn Paper.open(id: u64, path: str, words: orquestator.words.Words) -> Option<Paper> needs { std.sys.Fs } {
-    let p = Paper { id, labels: labels_of(words), path: path.clone(), pieces: [], page: orquestator.markdown.Page { marks: [], panels: [], height: 0.0 } }
+    let p = Paper { id, labels: labels_of(words), path: path.clone(), pieces: [], page: orquestator.markdown.Page {} }
     if p.reload() { .Some(move p) } else { .None }
 }
 
@@ -63,9 +66,24 @@ fn Paper.reload(mut p: Paper) -> bool needs { std.sys.Fs } {
         // the draft follows the file, unless it stopped being text we can save back.
         if orquestator.store.read_exact(p.path) is .Some(text) { d.text.adopt(text); p.draft = .Some(d) } else { p.draft = .None }
     } else { p.draft = .None }
-    p.pieces = orquestator.markdown.read(source, p.labels)
+    p.take_text(source)
     p.width = 0.0
     true
+}
+
+/// Reads the text of the document and finds the images it needs. The sizes already known stay, so
+/// the page doesn't jump while the user writes.
+fn Paper.take_text(mut p: Paper, text: str) {
+    p.pieces = orquestator.markdown.read(text, p.labels)
+    p.sources = []
+    for source in orquestator.markdown.pictures(p.pieces) {
+        if orquestator.markdown.picture_path(p.path, source) is .Some(path) { p.sources.push((source.clone(), path)) }
+    }
+}
+
+fn Paper.path_of(p: Paper, source: str) -> Option<str> {
+    for s in p.sources { if s.0 == source { return .Some(s.1.clone()) } }
+    .None
 }
 
 fn Paper.set_conflict(mut p: Paper, on: bool) {
@@ -107,7 +125,7 @@ fn Paper.save(mut p: Paper) -> Saving needs { std.sys.Fs } {
 /// Brings the preview up to date with the draft.
 fn Paper.refresh(mut p: Paper) {
     let .Some(d) = std.mem.replace(mut p.draft, .None) else { return }
-    p.pieces = orquestator.markdown.read(d.text.text(), p.labels)
+    p.take_text(d.text.text())
     p.width = 0.0
     d.shown = d.text.version()
     p.draft = .Some(move d)
@@ -179,7 +197,7 @@ fn Paper.fit(mut p: Paper, window: ui.Window, type: orquestator.console.Type, w:
     let column = column_width(halves.preview)
     if p.width != column {
         p.width = column
-        p.page = orquestator.markdown.typeset(p.pieces, column) { (text: str, look: orquestator.markdown.Look) -> f32 =>
+        p.page = orquestator.markdown.typeset(p.pieces, column, p.sizes) { (text: str, look: orquestator.markdown.Look) -> f32 =>
             window.measure_text(text, look.size, face_of(look.face), "")
         }
         p.outline = outline_of(p.page)
@@ -191,12 +209,18 @@ fn Paper.move_to(mut p: Paper, scroll: f32, h: f32) {
     p.scroll = std.f32.clamp(scroll, 0.0, std.f32.max(p.page.height + PAGE_PAD * 2.0 - h, 0.0))
 }
 
+/// Images show in the minimap as blocks of this colour.
+const PICTURE_INK: u32 = 0x5A3A42
+
 /// The page as bars, with the colours it is drawn in.
 fn outline_of(page: orquestator.markdown.Page) -> Vec<orquestator.minimap.Bar> {
     let out: Vec<orquestator.minimap.Bar> = []
     for b in page.panels {
         if b.fill is .Inline { continue }
         out.push(orquestator.minimap.Bar { x: b.x, y: b.y + PAGE_PAD, w: b.w, h: std.f32.max(b.h, 6.0), ink: panel_ink(b.fill) })
+    }
+    for i in page.pictures {
+        out.push(orquestator.minimap.Bar { x: i.x, y: i.y + PAGE_PAD, w: i.w, h: i.h, ink: PICTURE_INK })
     }
     for t in page.marks {
         let advance = t.w / std.num.max(t.text.str_width(), 1).to_f32()
