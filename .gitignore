@@ -11,6 +11,9 @@ dist/
 *.ilk
 *.log
 
+# private notes
+BACKLOG.md
+
 # coding agents: settings, memory and local instructions
 .claude/
 .claude.json
