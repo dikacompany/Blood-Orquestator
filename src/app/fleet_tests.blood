@@ -72,10 +72,10 @@ fn wait_text(mut f: Fleet, want: str) -> bool
 test "a console dragged out keeps running in its own window, and comes back" {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
         let main = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: orquestator.console.default_shell(), floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
-        main.open_console("C:\\Windows", "primera", .None, 0)
-        main.open_console("C:\\Users", "", .None, 0)
+        main.open_console("C:\\Windows", "primera", .Cmd, .None, 0)
+        main.open_console("C:\\Users", "", .Cmd, .None, 0)
         let f = Fleet { hosts: [move main], shown: false }
         let greeted = wait_text(mut f, "C:\\Windows>")
         let pane = f.hosts[0].model.screens[0].id
@@ -125,9 +125,9 @@ test "a console dragged out keeps running in its own window, and comes back" {
 test "Ctrl keeps a window loose over the main one" {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
         let main = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: orquestator.console.default_shell(), floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
-        main.open_console("C:\\Windows", "", .None, 0)
+        main.open_console("C:\\Windows", "", .Cmd, .None, 0)
         main.model.errands.push(.Detach { pane: main.model.screens[0].id, carried: true })
         let f = Fleet { hosts: [move main], shown: false }
         Hand.put(orquestator.win.Pointer { x: 700, y: 400, held: true, ctrl: true })
@@ -149,11 +149,11 @@ test "Ctrl keeps a window loose over the main one" {
 test "resting on a line explains Shift, and Shift works halfway through a drag" {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         for _ in 0..4u64 {
             let id = h.model.desk.add_pane(.None)
-            h.model.screens.push(orquestator.console.Screen.new(id, "C:\\a", vt.GridSize.new(24, 80), h.model.type))
+            h.model.screens.push(orquestator.console.Screen.new(id, .Cmd, "C:\\a", vt.GridSize.new(24, 80), h.model.type))
         }
         h.arrange(0)
         let corner = h.model.solved.panes[2].rect
@@ -196,7 +196,7 @@ test "a document is edited with the keyboard and isn't closed with unsaved chang
         let path = "${dir.path()}\\nota.md"
         let written = orquestator.store.write_document(path, "# hola\n")
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         h.open_document(path, 0)
         let ms: u64 = 1000000
@@ -252,7 +252,7 @@ test "the minimap jumps to where it is pressed and drags from there, reading and
         for i in 0..600u64 { text.push("- línea $i del documento\n") }
         let written = orquestator.store.write_document(path, text)
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         h.open_document(path, 0)
         let ms: u64 = 1000000
@@ -346,9 +346,9 @@ layer Still: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.De
 test "consoles go on while the window is moved, and it snaps and comes loose" {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, OneScreen, Still } {
         let main = Host.open(Opening {
-            key: 1, title: "test", w: 1000.0, h: 600.0, shell: orquestator.console.default_shell(), floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1000.0, h: 600.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
-        main.open_console("C:\\Windows", "", .None, 0)
+        main.open_console("C:\\Windows", "", .Cmd, .None, 0)
         let f = Fleet { hosts: [move main], shown: false }
         let ready = wait_text(mut f, "C:\\Windows>")
         Mover.take(400, 210)
@@ -387,7 +387,7 @@ test "consoles go on while the window is moved, and it snaps and comes loose" {
 test "the settings panel opens, changes things and closes from outside" {
     provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, OneScreen, Still } {
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         let ms: u64 = 1000000
         h.arrange(0)
@@ -424,7 +424,7 @@ test "dropped Markdown opens once, folders open consoles and the rest is refused
         let ready = orquestator.store.write_document("$base\\uno.md", "# uno") && orquestator.store.write_document("$base\\DOS.MD", "# dos")
             && orquestator.store.write_document("$base\\foto.png", "x")
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: orquestator.console.default_shell(), floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         h.open_dropped(["$base\\uno.md", "$base\\DOS.MD"], 0)
         let two = h.model.papers.len() == 2 && h.model.solved.panes.len() == 2 && h.model.notice.is_empty()
@@ -459,7 +459,7 @@ test "images load one by one, are laid out with their size and let go when unuse
         let ready = orquestator.store.write_document("$base\\a.md", "![una](uno.png)\n\n![dos](dos.png)\n\n![no](roto.jpg)\n")
             && orquestator.store.write_document("$base\\uno.png", "x")
         let h = Host.open(Opening {
-            key: 1, title: "test", w: 1200.0, h: 700.0, shell: "", floating: false, mode: .Headless {}
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
         }, orquestator.store.Saved { blood: false })
         h.open_document("$base\\a.md", 0)
         let before = h.model.papers[0].page.pictures.len()
@@ -487,5 +487,31 @@ test "images load one by one, are laid out with their size and let go when unuse
         assert written
         assert again
         assert empty
+    }
+}
+
+@target(os: "windows")
+test "a saved folder opens with its own shell, and one that is gone gives way to cmd" {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
+        let h = Host.open(Opening {
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
+        }, orquestator.store.Saved { blood: false })
+        h.open_console("C:\\Windows", "", .WindowsPowerShell, .None, 0)
+        h.model.inbox.push(.Do(.SaveFocused))
+        h.model.inbox.push(.Do(.NewConsole))
+        h.model.inbox.push(.Do(.OpenFolder(0)))
+        h.answer(0)
+        let kept = h.model.saved.folders[0].shell == "powershell"
+        let all = h.model.screens.len() == 3
+        let same = true
+        for s in h.model.screens { if s.shell != .WindowsPowerShell { same = false } }
+        h.model.shells.truncate(1)
+        h.open_console("C:\\Windows", "", .PowerShell7, .None, 0)
+        let fallback = h.model.screens[3].shell == .Cmd && h.model.notice.contains("PowerShell 7")
+        h.close()
+        assert kept
+        assert all
+        assert same
+        assert fallback
     }
 }

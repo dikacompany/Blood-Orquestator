@@ -3,6 +3,13 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Windows PowerShell and PowerShell 7 consoles, next to `cmd`. Choose one when opening a console, or set
+  the usual one in the settings; saved folders remember theirs.
+
 ## [0.1.0] - 2026-12-30
 
 First public version, for Windows.

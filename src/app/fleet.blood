@@ -69,7 +69,7 @@ fn Fleet.detach(mut f: Fleet, from: u64, pane: u64, carried: bool, now: u64)
     let size = f.hosts[from].model.solved.rect_of(pane) ?? f.hosts[from].model.stage()
     let opening = Opening {
         key: f.next_key, title: f.hosts[from].model.name_of(pane), floating: true, mode: f.hosts[from].sibling_mode()
-        w: std.f32.max(size.w, FLOAT_MIN_W), h: std.f32.max(size.h, FLOAT_MIN_H), shell: f.hosts[from].shell.clone()
+        w: std.f32.max(size.w, FLOAT_MIN_W), h: std.f32.max(size.h, FLOAT_MIN_H), shells: f.hosts[from].model.shells.clone()
     }
     let host = Host.open(opening, f.hosts[from].model.saved.clone())
     if !host.window.is_open() {
@@ -269,7 +269,7 @@ fn Fleet.run_errands(mut f: Fleet, now: u64)
                 .Detach { pane, carried } => f.detach(i, pane, carried, now)
                 .Carry => f.start_carry(i)
                 .Return => f.attach(i, .Edge { side: .Right }, now)
-                .Console { folder } => { if f.main() is .Some(m) { f.hosts[m].open_console(folder, "", .None, now) } }
+                .Console { folder, shell } => { if f.main() is .Some(m) { f.hosts[m].open_console(folder, "", shell, .None, now) } }
                 .Document { path } => { if f.main() is .Some(m) { f.hosts[m].open_document(path, now) } }
             }
         }

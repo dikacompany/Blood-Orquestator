@@ -16,7 +16,7 @@ fn sample() -> Model {
 
 fn add_screen(mut m: Model, folder: str) -> u64 {
     let id = m.desk.add_pane(.None)
-    m.screens.push(orquestator.console.Screen.new(id, folder, vt.GridSize.new(24, 80), m.type))
+    m.screens.push(orquestator.console.Screen.new(id, .Cmd, folder, vt.GridSize.new(24, 80), m.type))
     m.solved = m.desk.tabs[m.desk.active].tree.solve(m.stage(), orquestator.theme.GAP)
     id
 }
@@ -47,7 +47,7 @@ test "shortcuts leave plain keys and plain Ctrl to the console" {
 
 test "buttons send what they say" {
     let m = sample()
-    m.saved.add("C:\\work", "")
+    m.saved.add("C:\\work", "", "")
     let pane = add_screen(mut m, "C:\\work")
     let main = ui.key("root").child("main")
     assert click(mut m, main.child("title").child("actions").child("console")) == [Msg.AskPath]

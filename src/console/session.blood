@@ -3,9 +3,6 @@ namespace orquestator.console
 /// What one read may take, so a program that prints nonstop can't freeze the window.
 const READ_CAP: u64 = 262144
 
-/// Set by the agent or terminal that launched us; a new console must not think it runs inside one.
-const LAUNCHER_ENV: [str; 5] = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "AI_AGENT", "NO_COLOR"]
-
 /// Makes `cmd` announce its folder with every prompt, so the console knows where it is after a `cd`.
 const PROMPT: str = "$$e]9;9;$$P$$e\\$$P$$G"
 
@@ -15,17 +12,12 @@ pub enum Life { Running, Ended { code: Option<u32> } }
 /// A running shell. Ends with `close`, never by itself.
 pub struct Session { pub id: u64, pub life: Life, priv local: ui.terminal.LocalSession }
 
-/// The shell Windows is set to use, which is `cmd.exe` unless someone changed it.
-pub fn default_shell() -> str needs { std.sys.Env } {
-    std.sys.Env.var("COMSPEC") ?? "C:\\Windows\\System32\\cmd.exe"
-}
-
-/// Starts `shell` in `folder`.
-pub fn Session.start(id: u64, shell: str, folder: str, size: vt.GridSize) -> Session
+/// Starts a shell in `folder`.
+pub fn Session.start(id: u64, program: Installed, folder: str, size: vt.GridSize) -> Session
     needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError }
 {
-    let unset: Vec<str> = [name.clone() for name in LAUNCHER_ENV]
-    let local = ui.terminal.LocalSession.spawn_with_env(shell, [], folder, size, [("PROMPT", PROMPT)], .None, move unset)?
+    let shell = program.shell
+    let local = ui.terminal.LocalSession.spawn_with_env(program.path, shell.arguments(), folder, size, [("PROMPT", PROMPT)], .None, shell.unwanted())?
     Session { id, life: .Running, local: move local }
 }
 

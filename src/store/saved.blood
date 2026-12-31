@@ -1,7 +1,12 @@
 namespace orquestator.store
 
 @derive(std.Json, Eq, Show)
-pub struct Folder { pub name: str, pub path: str }
+pub struct Folder {
+    pub name: str
+    pub path: str
+    /// The shell to open it with; empty for the default one.
+    pub shell: str = ""
+}
 
 /// Everything in the settings file. A missing field takes its default, so old files keep working.
 @derive(std.Json, Eq, Show)
@@ -11,6 +16,8 @@ pub struct Saved {
     pub sidebar: bool = true
     pub font_size: f32 = 13.0
     pub language: str = "en"
+    /// The shell of new consoles.
+    pub shell: str = "cmd"
     /// Move and resize windows ourselves, so that nothing stops meanwhile.
     pub live_move: bool = true
     /// How solid the backgrounds are. Texts are always solid.
@@ -51,10 +58,10 @@ pub fn Saved.has(s: Saved, path: str) -> bool {
 }
 
 /// False when it was already there or is empty. Without a name it takes the folder's.
-pub fn Saved.add(mut s: Saved, path: str, name: str) -> bool {
+pub fn Saved.add(mut s: Saved, path: str, name: str, shell: str) -> bool {
     let clean = tidy_path(path)
     if clean.is_empty() || s.has(clean) { return false }
-    s.folders.push(Folder { name: if name.is_empty() { folder_name(clean) } else { name.clone() }, path: move clean })
+    s.folders.push(Folder { name: if name.is_empty() { folder_name(clean) } else { name.clone() }, path: move clean, shell: shell.clone() })
     true
 }
 

@@ -18,8 +18,8 @@
 
 </div>
 
-Blood-Orquestator pone todas tus consolas `cmd` en un mosaico, cada una en su directorio, con tus notas
-Markdown al lado. Está pensado para trabajar con agentes de terminal como Claude Code mientras sigues
+Blood-Orquestator pone todas tus consolas `cmd` y PowerShell en un mosaico, cada una en su directorio, con
+tus notas Markdown al lado. Está pensado para trabajar con agentes de terminal como Claude Code mientras sigues
 usando tus otras consolas. Está escrito en [Blood](https://blood-lang.org).
 
 > [!WARNING]
@@ -30,8 +30,8 @@ usando tus otras consolas. Está escrito en [Blood](https://blood-lang.org).
 - **Un mosaico que se ordena solo.** Las consolas forman filas y columnas según las abres. Arrastra los
   divisores y las cabeceras para dejarlo a tu gusto: los divisores alineados se mueven juntos, y con
   `Shift` mueves solo un tramo.
-- **Consolas reales.** Cada panel es un `cmd.exe` sobre ConPTY, con colores, programas de pantalla
-  completa, mouse, historial, búsqueda y enlaces.
+- **Consolas reales.** Cada panel es `cmd`, Windows PowerShell o PowerShell 7 sobre ConPTY, con colores,
+  programas de pantalla completa, mouse, historial, búsqueda y enlaces.
 - **Consolas que van y vienen.** Arrastra una fuera para darle su propia ventana, y de vuelta para
   acoplarla. Su programa no se interrumpe.
 - **Directorios y nombres.** Guarda los directorios que usas, ponle a cada consola el nombre de su
@@ -126,11 +126,12 @@ La tuerca al pie de la barra lateral, o `Ctrl+,`:
 | Ajuste | Qué hace |
 |---|---|
 | Idioma | Inglés o español |
+| Consolas nuevas con | `cmd`, PowerShell o PowerShell 7: las que tengas en tu equipo. También puedes elegir al abrir una consola, y cada carpeta guardada recuerda la suya |
 | Animación de sangre | Enciende o apaga el fondo |
 | No pausar al mover | El programa mueve sus propias ventanas, porque Windows lo pausa mientras las arrastras. Al soltar una ventana en un borde de la pantalla se sigue acoplando: arriba maximiza, a los lados ocupa la mitad y en las esquinas un cuarto. Apágalo para recuperar el acople de Windows, con su vista previa y sus diseños |
 | Opacidad de la ventana | Del 70 % al 100 %. Por defecto, 98 %. Solo los fondos se vuelven translúcidos |
 
-Los ajustes están en `%APPDATA%\Blood-Orquestator\config.json`. La consola que se abre es la de la
+Los ajustes están en `%APPDATA%\Blood-Orquestator\config.json`. Para `cmd` se usa el programa de la
 variable `COMSPEC`, normalmente `cmd.exe`.
 
 ## Rendimiento
@@ -203,8 +204,8 @@ cambió (ambos en inglés).
 - En la vista previa no se puede seleccionar texto; en el editor sí.
 - Solo se editan archivos UTF-8 de hasta 4 MB. El editor no tiene búsqueda.
 - Las consolas abiertas no se restauran al volver a abrir el programa.
-- El directorio actual se conoce por el prompt de `cmd`. Otras shells deben anunciarlo con OSC 7 u
-  OSC 9;9.
+- El directorio actual se conoce por el prompt de `cmd` y de PowerShell. Otras shells abiertas dentro
+  de ellas deben anunciarlo con OSC 7 u OSC 9;9.
 
 ## Licencia
 

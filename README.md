@@ -18,8 +18,8 @@ English · [Español](README.es.md)
 
 </div>
 
-Blood-Orquestator puts all your `cmd` consoles side by side in a mosaic, each in its own folder, with
-your Markdown notes next to them. It is made for working with terminal agents such as Claude Code while
+Blood-Orquestator puts all your `cmd` and PowerShell consoles side by side in a mosaic, each in its own
+folder, with your Markdown notes next to them. It is made for working with terminal agents such as Claude Code while
 you keep using your other consoles. It is written in [Blood](https://blood-lang.org).
 
 > [!WARNING]
@@ -29,8 +29,8 @@ you keep using your other consoles. It is written in [Blood](https://blood-lang.
 
 - **A mosaic that arranges itself.** Consoles form rows and columns as you open them. Drag dividers and
   headers to have it your way: aligned dividers move together, and `Shift` moves just one piece.
-- **Real consoles.** Each pane is a `cmd.exe` on ConPTY, with colours, full-screen programs, mouse,
-  history, search and links.
+- **Real consoles.** Each pane is `cmd`, Windows PowerShell or PowerShell 7 on ConPTY, with colours,
+  full-screen programs, mouse, history, search and links.
 - **Consoles that come and go.** Drag one out to give it its own window, and drag it back to dock it.
   Its program is never interrupted.
 - **Folders and names.** Save the folders you use, name each console after its project, and group them
@@ -124,11 +124,12 @@ The gear at the bottom of the sidebar, or `Ctrl+,`:
 | Setting | What it does |
 |---|---|
 | Language | English or Spanish |
+| New consoles use | `cmd`, PowerShell or PowerShell 7: the ones on your computer. You can also choose when you open a console, and a saved folder remembers its own |
 | Blood animation | Turns the background on or off |
 | Keep running while moving | The app moves its windows itself, because Windows pauses a program while its window is dragged. Dropping a window on an edge of the screen still snaps it: the top maximizes, the sides take half and the corners a quarter. Turn it off to get back Windows' own snapping, with its preview and layouts |
 | Window opacity | From 70% to 100%. 98% by default. Only backgrounds become translucent |
 
-Settings are in `%APPDATA%\Blood-Orquestator\config.json`. The console it opens is the one in the
+Settings are in `%APPDATA%\Blood-Orquestator\config.json`. For `cmd` it runs the program in the
 `COMSPEC` variable, usually `cmd.exe`.
 
 ## Performance
@@ -202,8 +203,8 @@ changed.
 - You can't select text in the preview; in the editor you can.
 - Only UTF-8 files up to 4 MB can be edited. The editor has no search.
 - Open consoles aren't restored the next time you start the program.
-- The current folder is known from the `cmd` prompt. Other shells must announce it with OSC 7 or
-  OSC 9;9.
+- The current folder is known from the prompt of `cmd` and PowerShell. Other shells started inside them
+  must announce it with OSC 7 or OSC 9;9.
 
 ## License
 

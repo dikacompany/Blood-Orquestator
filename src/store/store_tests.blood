@@ -2,12 +2,12 @@ namespace orquestator.store
 
 test "a folder is saved once, whatever way it is written" {
     let s = Saved {}
-    assert s.add("C:\\work\\game\\", "")
-    assert !s.add("c:/WORK/game", "")
-    assert !s.add("  ", "")
+    assert s.add("C:\\work\\game\\", "", "")
+    assert !s.add("c:/WORK/game", "", "")
+    assert !s.add("  ", "", "")
     assert s.folders.len() == 1
     assert s.folders[0].name == "game"
-    assert s.add("C:\\", "")
+    assert s.add("C:\\", "", "")
     assert s.folders[1].path == "C:\\"
     s.forget(0)
     s.forget(9)
@@ -19,7 +19,7 @@ test "settings come back as they were saved" {
         std.sys.Env.TestControl.set("APPDATA", "/data")
         assert Settings.load()? == Saved {}
         let s = Saved { blood: false }
-        s.add("C:\\work", "")
+        s.add("C:\\work", "", "")
         Settings.save(s)?
         assert Settings.load()? == s
     }
@@ -61,7 +61,7 @@ test "only Markdown files are listed, by name" {
 
 test "a saved folder keeps the name the user gives it" {
     let s = Saved {}
-    s.add("C:\\work\\api", "servidor")
+    s.add("C:\\work\\api", "servidor", "")
     assert s.folders[0].custom_name() == "servidor"
     assert s.rename("c:\\work\\api\\", "backend")
     assert s.folders[0].name == "backend"

@@ -67,6 +67,10 @@ fn draw_settings(m: Model, mut v: ui.View<Input>) {
                     }
                 }
             }
+            if m.shells.len() > 1 {
+                setting(mut v, "shell", m.words.shell) { mut _v => () }
+                shell_buttons(m, m.usual_shell(), mut v) { shell => .PickShell(shell) }
+            }
             setting(mut v, "blood", m.words.blood) { mut v => switch_box(mut v, m.saved.blood, .ToggleBlood, m.words.blood) }
             setting(mut v, "live", m.words.live_move) { mut v => switch_box(mut v, m.saved.live_move, .ToggleLiveMove, m.words.live_move) }
             let note = ui.Style { text_trim: .None, ..orquestator.theme.text(orquestator.theme.INK_MUTED, 10.5) }

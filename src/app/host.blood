@@ -20,7 +20,6 @@ struct Host {
     tracker: ui.terminal.InputTracker
     events: buf<ui.engine.HostEvent>
     received: std.bytes.Bytes
-    shell: str
     /// The pane that took the mouse button, until it is released.
     grabbed: Option<u64> = .None
     scene_pressed: bool = false
@@ -77,7 +76,7 @@ fn measure_type(w: ui.Window, size: f32) -> orquestator.console.Type needs { ui.
 }
 
 /// What a window needs to open.
-struct Opening { key: u64, title: str, w: f32, h: f32, shell: str, floating: bool, mode: ui.SurfaceMode }
+struct Opening { key: u64, title: str, w: f32, h: f32, shells: Vec<orquestator.console.Installed>, floating: bool, mode: ui.SurfaceMode }
 
 fn least(floating: bool) -> (f32, f32) { if floating { (320.0, 160.0) } else { (640.0, 360.0) } }
 
@@ -100,13 +99,14 @@ fn Host.open(o: Opening, move saved: orquestator.store.Saved) -> Host needs { ui
         model: Model {
             words: orquestator.words.in_language(saved.language)
             floating: o.floating
+            shells: o.shells.clone()
             desk: orquestator.layout.Desk.new(), saved: move saved, type, width: w, height: h
             solved: orquestator.layout.Solved { panes: [], dividers: [] }
             blood: orquestator.fluid.Blood.new(), picture: orquestator.fluid.Picture.new()
         }
         sessions: [], tracker: ui.terminal.InputTracker.new()
         events: std.buf.filled<ui.engine.HostEvent>(EVENTS, blank)
-        received: std.bytes.Bytes.new(), shell: o.shell.clone(), offscreen: o.mode is .Headless { .. }
+        received: std.bytes.Bytes.new(), offscreen: o.mode is .Headless { .. }
     }
 }
 

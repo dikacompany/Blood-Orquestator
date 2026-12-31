@@ -17,12 +17,12 @@ fn wait_for(mut s: Session, mut out: std.bytes.Bytes, want: str) -> bool needs {
 @target(os: "windows")
 test "cmd starts in the folder, takes input, tells where it is and ends" {
     provide { pty.PtySys, std.os.Libc, std.sys.Host } {
-        let s = Session.start(1, default_shell(), "C:\\Windows", vt.GridSize.new(24, 80))?
+        let s = Session.start(1, installed()[0], "C:\\Windows", vt.GridSize.new(24, 80))?
         let out = std.bytes.Bytes.new()
         let greeted = wait_for(mut s, mut out, "C:\\Windows>")
         let sent = s.write("set /a 40+2\r")
         let answered = wait_for(mut s, mut out, "42")
-        let screen = Screen.new(1, "C:\\Windows", vt.GridSize.new(24, 80), Type {
+        let screen = Screen.new(1, .Cmd, "C:\\Windows", vt.GridSize.new(24, 80), Type {
             metrics: ui.terminal.CellMetrics.default_mono(), size: 13.0, regular: 4, bold: 4, italic: 4
         })
         let wishes: Vec<ui.terminal.PaneAction> = []
@@ -45,10 +45,52 @@ test "cmd starts in the folder, takes input, tells where it is and ends" {
 test "a folder that doesn't exist is an error" {
     provide { pty.PtySys, std.os.Libc, std.sys.Host } {
         let failed = false
-        match try Session.start(1, default_shell(), "C:\\no such folder", vt.GridSize.new(24, 80)) {
+        match try Session.start(1, installed()[0], "C:\\no such folder", vt.GridSize.new(24, 80)) {
             .Ok(s) => s.close()
             .Err(_) => failed = true
         }
         assert failed
+    }
+}
+
+@target(os: "windows")
+test "every PowerShell on this computer runs, says where it is and gives its exit code" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Host } {
+        for program in installed() {
+            if program.shell == .Cmd { continue }
+            let s = Session.start(1, program, "C:\\Windows", vt.GridSize.new(24, 100))?
+            let out = std.bytes.Bytes.new()
+            let greeted = wait_for(mut s, mut out, "C:\\Windows>")
+            s.write("cd C:\\Users; 'an'+'swer'; (Get-Command Get-FileHash).Name.ToUpper()\r")
+            let answered = wait_for(mut s, mut out, "answer")
+            let modules = wait_for(mut s, mut out, "GET-FILEHASH")
+            let moved = wait_for(mut s, mut out, "]9;9;C:\\Users")
+            s.write("exit 3\r")
+            let _ = wait_for(mut s, mut out, "never printed")
+            let life = s.life
+            s.close()
+            assert greeted
+            assert answered
+            assert modules
+            assert moved
+            assert life == .Ended { code: .Some(3) }
+        }
+    }
+}
+
+test "shells are found by what the settings keep, and cmd is always there" {
+    for s in ALL { assert shell_of(s.code()) == .Some(s) }
+    assert shell_of("bash") is .None
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let all = installed()
+        assert all.len() == 1
+        assert all[0].shell == .Cmd
+        std.sys.Fs.make_dir_all("C:\\tools")?
+        std.sys.write_text("C:\\tools\\pwsh.exe", "")?
+        std.sys.write_text("pwsh.exe", "")?
+        std.sys.Env.TestControl.set("PATH", ".;;tools")
+        assert installed().len() == 1
+        std.sys.Env.TestControl.set("PATH", ".;C:\\tools")
+        assert installed()[1] == Installed { shell: .PowerShell7, path: "C:\\tools\\pwsh.exe" }
     }
 }

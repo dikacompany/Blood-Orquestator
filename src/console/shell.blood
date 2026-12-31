@@ -1,0 +1,90 @@
+namespace orquestator.console
+
+/// The command lines a console can run.
+@derive(Copy, Eq, Show)
+pub enum Shell { Cmd, WindowsPowerShell, PowerShell7 }
+
+const ALL: [Shell; 3] = [.Cmd, .WindowsPowerShell, .PowerShell7]
+
+/// What the settings file keeps.
+pub fn Shell.code(s: Shell) -> str {
+    match s { .Cmd => "cmd", .WindowsPowerShell => "powershell", .PowerShell7 => "pwsh" }
+}
+
+pub fn shell_of(code: str) -> Option<Shell> {
+    for s in ALL { if s.code() == code { return .Some(s) } }
+    .None
+}
+
+/// Their own names, which are the same in every language.
+pub fn Shell.title(s: Shell) -> str {
+    match s { .Cmd => "cmd", .WindowsPowerShell => "PowerShell", .PowerShell7 => "PowerShell 7" }
+}
+
+/// A mark for the header of a console. `cmd` goes without one, since it is what people expect.
+pub fn Shell.tag(s: Shell) -> str {
+    match s { .Cmd => "", .WindowsPowerShell => "PS", .PowerShell7 => "PS7" }
+}
+
+/// A shell that is on this computer, and its program.
+@derive(Eq, Show)
+pub struct Installed { pub shell: Shell, pub path: str }
+
+fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
+
+/// Looks in the folders of `PATH`, but only in absolute ones: a relative one would let whatever
+/// folder the program started in choose what runs.
+fn on_path(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    for folder in (std.sys.Env.var("PATH") ?? "").split(";") {
+        if !std.path.is_fully_qualified_win(folder) { continue }
+        let path = std.path.join_in(.Windows, folder, name)
+        if there(path) { return .Some(path) }
+    }
+    .None
+}
+
+fn Shell.find(s: Shell) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let windows = std.sys.Env.var("SystemRoot") ?? "C:\\Windows"
+    match s {
+        // the one Windows is set to use, which is `cmd.exe` unless someone changed it.
+        .Cmd => .Some(std.sys.Env.var("COMSPEC") ?? "$windows\\System32\\cmd.exe")
+        .WindowsPowerShell => {
+            let path = "$windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+            if there(path) { .Some(path) } else { .None }
+        }
+        .PowerShell7 => {
+            let path = "${std.sys.Env.var("ProgramFiles") ?? "C:\\Program Files"}\\PowerShell\\7\\pwsh.exe"
+            if there(path) { .Some(path) } else { on_path("pwsh.exe") }
+        }
+    }
+}
+
+/// The shells of this computer. There is always at least `cmd`, and it goes first.
+pub fn installed() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Installed> = []
+    for shell in ALL { if shell.find() is .Some(path) { out.push(Installed { shell, path }) } }
+    out
+}
+
+/// Makes PowerShell announce its folder with every prompt. It runs after the user's profile and wraps
+/// the prompt found there, so themes stay as they are. No double quotes, which Windows PowerShell
+/// loses on the command line.
+const FOLLOW_FOLDER: str = r#"$global:BloodPrompt=$function:prompt;function global:prompt{$p=& $global:BloodPrompt;$l=$executionContext.SessionState.Path.CurrentLocation;if($p -and $l.Provider.Name -eq 'FileSystem'){[string][char]27+']9;9;'+$l.ProviderPath+[char]27+'\'+($p -join '')}else{$p}}"#
+
+fn Shell.arguments(s: Shell) -> Vec<str> {
+    match s {
+        .Cmd => []
+        .WindowsPowerShell | .PowerShell7 => ["-NoLogo", "-NoExit", "-Command", FOLLOW_FOLDER]
+    }
+}
+
+/// Set by the agent or terminal that launched us; a new console must not think it runs inside one.
+const LAUNCHER_ENV: [str; 5] = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "AI_AGENT", "NO_COLOR"]
+
+/// Variables a shell must not inherit from us.
+fn Shell.unwanted(s: Shell) -> Vec<str> {
+    let out: Vec<str> = [name.clone() for name in LAUNCHER_ENV]
+    // each PowerShell sets its own; with the other one's, Windows PowerShell can't load its modules.
+    if s != .Cmd { out.push("PSModulePath") }
+    out
+}

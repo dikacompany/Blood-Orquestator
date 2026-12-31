@@ -2,14 +2,15 @@ namespace orquestator.app
 
 /// Opens a console in `folder`; an empty one means the user's own folder. Without a spot it joins
 /// the mosaic. A folder saved with a name passes it on to the console.
-fn Host.open_console(mut h: Host, folder: str, name: str, spot: Option<orquestator.layout.Spot>, now: u64)
+fn Host.open_console(mut h: Host, folder: str, name: str, shell: orquestator.console.Shell, spot: Option<orquestator.layout.Spot>, now: u64)
     needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env }
 {
     let place = orquestator.store.tidy_path(if folder.is_empty() { std.sys.Env.var("USERPROFILE") ?? "C:\\" } else { folder })
     if !orquestator.store.is_folder(place) { h.say("${h.model.words.no_such_folder}: $place", now); return }
+    let program = h.program_for(shell)
     let id = h.model.desk.add_pane(spot)
     let size = h.first_size(id)
-    let session = orquestator.console.Session.start(id, h.shell, place, size) catch {
+    let session = orquestator.console.Session.start(id, program, place, size) catch {
         std.sys.IoError { .. } => {
             h.model.desk.remove_pane(id)
             h.say("${h.model.words.console_failed} $place", now)
@@ -17,10 +18,17 @@ fn Host.open_console(mut h: Host, folder: str, name: str, spot: Option<orquestat
         }
     }
     h.sessions.push(move session)
-    let screen = orquestator.console.Screen.new(id, place, size, h.model.type)
+    let screen = orquestator.console.Screen.new(id, program.shell, place, size, h.model.type)
     screen.name = name.clone()
     h.model.screens.push(move screen)
+    if program.shell != shell { h.say("${shell.title()} ${h.model.words.shell_missing}", now) }
     h.arrange(now)
+}
+
+/// The program of a shell. One that is no longer installed gives way to `cmd`.
+fn Host.program_for(h: Host, shell: orquestator.console.Shell) -> orquestator.console.Installed {
+    for s in h.model.shells { if s.shell == shell { return s.clone() } }
+    h.model.shells[0].clone()
 }
 
 /// The size it will have on screen, so the program doesn't start with one and jump to another.
@@ -62,7 +70,7 @@ fn Host.open_dropped(mut h: Host, paths: Vec<str>, now: u64) needs { ui.WindowHo
         if !folder && !orquestator.store.is_markdown(path) { refused = true; continue }
         if opened == MAX_DROPPED { h.say(h.model.words.too_many.clone(), now); break }
         opened += 1
-        if folder { h.open_console(path, "", .None, now) } else { h.open_document(path, now) }
+        if folder { h.open_console(path, "", h.model.usual_shell(), .None, now) } else { h.open_document(path, now) }
     }
     if refused { h.say(h.model.words.only_markdown.clone(), now) }
     h.refresh_documents()
@@ -78,7 +86,8 @@ fn Host.save_folder(mut h: Host, pane: u64, now: u64) needs { orquestator.store.
     let folder = h.model.folder_of(pane)
     if folder.is_empty() { return }
     let name = match h.model.screen(pane) { .Some(i) => h.model.screens[i].name.clone(), .None => "" }
-    if h.model.saved.add(folder, name) { h.keep(now); h.say("${h.model.words.saved}: $folder", now) } else { h.say(h.model.words.already_saved.clone(), now) }
+    let shell = match h.model.screen(pane) { .Some(i) => h.model.screens[i].shell.code(), .None => "" }
+    if h.model.saved.add(folder, name, shell) { h.keep(now); h.say("${h.model.words.saved}: $folder", now) } else { h.say(h.model.words.already_saved.clone(), now) }
 }
 
 fn Host.set_size(mut h: Host, size: f32, now: u64)
@@ -136,32 +145,34 @@ fn Host.carry_out(mut h: Host, msg: Msg, now: u64)
         .CloseTab(i) => { if i < h.model.desk.tabs.len() { if h.may_discard(.Tab(h.model.desk.tabs[i].id), h.model.desk.tabs[i].tree.panes(), now) { h.close_tab(i) } } }
         .NextTab => h.model.desk.step(true)
         .PreviousTab => h.model.desk.step(false)
-        .NewConsole => { if alone { h.model.errands.push(.Console { folder: here.clone() }) } else { h.open_console(here, "", .None, now) } }
-        .NewConsoleBelow => h.open_console(here, "", .Some(h.model.desk.spot_below()), now)
+        .NewConsole => { if alone { h.model.errands.push(.Console { folder: here.clone(), shell: h.model.focused_shell() }) } else { h.open_console(here, "", h.model.focused_shell(), .None, now) } }
+        .NewConsoleBelow => h.open_console(here, "", h.model.focused_shell(), .Some(h.model.desk.spot_below()), now)
         .ClosePane(pane) => { if !h.may_discard(.Pane(pane), [pane], now) { return }; h.model.desk.remove_pane(pane); h.drop_pane(pane) }
         .CloseFocused => { if h.model.desk.focus() is .Some(pane) { if !h.may_discard(.Pane(pane), [pane], now) { return }; h.model.desk.remove_pane(pane); h.drop_pane(pane) } }
         .NextPane => h.model.desk.cycle(true)
         .PreviousPane => h.model.desk.cycle(false)
         .AskPath => {
             h.model.prompt = .Some(here)
+            h.model.prompt_shell = h.model.usual_shell()
             h.show(now)
             h.scene.input_with(mut h.model, .Focus { id: prompt_field() }, draw, on)
         }
         .SubmitPath => {
-            if std.mem.replace(mut h.model.prompt, .None) is .Some(path) { h.open_console(path, "", .None, now) }
+            if std.mem.replace(mut h.model.prompt, .None) is .Some(path) { h.open_console(path, "", h.model.prompt_shell, .None, now) }
         }
         .CancelPath => h.model.prompt = .None
         .BrowseFolder => {
             if orquestator.win.Desktop.pick(.Folder, h.model.words.pick_folder, here) is .Some(path) {
+                let shell = if h.model.prompt is .Some(_) { h.model.prompt_shell } else { h.model.usual_shell() }
                 h.model.prompt = .None
-                h.open_console(path, "", .None, now)
+                h.open_console(path, "", shell, .None, now)
             }
         }
-        .OpenFolder(i) => { if h.model.saved.folders.get_cloned(i) is .Some(f) { h.open_console(f.path, f.custom_name(), .None, now) } }
+        .OpenFolder(i) => { if h.model.saved.folders.get_cloned(i) is .Some(f) { h.open_console(f.path, f.custom_name(), orquestator.console.shell_of(f.shell) ?? h.model.usual_shell(), .None, now) } }
         .OpenFolderInTab(i) => {
             if h.model.saved.folders.get_cloned(i) is .Some(f) {
                 if h.model.desk.focus() is .Some(_) { h.model.desk.open_tab() }
-                h.open_console(f.path, f.custom_name(), .None, now)
+                h.open_console(f.path, f.custom_name(), orquestator.console.shell_of(f.shell) ?? h.model.usual_shell(), .None, now)
             }
         }
         .ForgetFolder(i) => { h.model.saved.forget(i); h.keep(now) }
@@ -190,6 +201,8 @@ fn Host.carry_out(mut h: Host, msg: Msg, now: u64)
                 h.keep(now)
             }
         }
+        .PickShell(shell) => { h.model.saved.shell = shell.code(); h.keep(now) }
+        .PickPromptShell(shell) => { h.model.prompt_shell = shell; h.model.dirty = true; return }
         .ToggleLiveMove => { h.model.saved.live_move = !h.model.saved.live_move; h.keep(now) }
         .SetOpacity(v) => { h.model.saved.opacity = v; h.model.dirty = true; return }
         .KeepOpacity => { h.keep(now); return }

@@ -12,14 +12,14 @@ pub struct Type {
 
 /// What a console shows: its text, its scroll position and its selection.
 /// `name` is the one the user gave it, or empty.
-pub struct Screen { pub id: u64, pub folder: str, pub name: str, pub title: str, pub pane: ui.terminal.PaneState }
+pub struct Screen { pub id: u64, pub shell: Shell, pub folder: str, pub name: str, pub title: str, pub pane: ui.terminal.PaneState }
 
-pub fn Screen.new(id: u64, folder: str, size: vt.GridSize, type: Type) -> Screen {
+pub fn Screen.new(id: u64, shell: Shell, folder: str, size: vt.GridSize, type: Type) -> Screen {
     let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
     pane.set_custom_theme(palette(), .Dark)
     // the blood is drawn behind, so the console paints no background of its own.
     pane.bg_alpha = 0.0
-    let s = Screen { id, folder: folder.clone(), name: "", title: "", pane: move pane }
+    let s = Screen { id, shell, folder: folder.clone(), name: "", title: "", pane: move pane }
     s.set_type(type)
     s
 }

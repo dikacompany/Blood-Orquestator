@@ -18,6 +18,8 @@ pub enum Msg {
     /// Takes a pane out to its own window, or brings it back.
     Detach(u64), Return
     Bigger, Smaller, NormalSize
+    /// The shell of new consoles, and the one of the console about to open.
+    PickShell(orquestator.console.Shell), PickPromptShell(orquestator.console.Shell)
 }
 
 pub enum Input { Do(Msg), PathTyped(str), NameTyped(str) }
@@ -28,7 +30,7 @@ enum Errand {
     Detach { pane: u64, carried: bool }
     Carry
     Return
-    Console { folder: str }
+    Console { folder: str, shell: orquestator.console.Shell }
     Document { path: str }
 }
 
@@ -75,6 +77,8 @@ struct Model {
     /// What to say about the divider under the pointer.
     hint: str = ""
     prompt: Option<str> = .None
+    prompt_shell: orquestator.console.Shell = .Cmd
+    shells: Vec<orquestator.console.Installed> = []
     settings: bool = false
     rename: Option<Rename> = .None
     /// The name of a console from another window that is being held over this one.
@@ -141,6 +145,15 @@ fn Model.name_of(m: Model, pane: u64) -> str {
     if m.paper(pane) is .Some(i) { return std.path.file_name_in(.Windows, m.papers[i].path) ?? "" }
     if m.screen(pane) is .Some(i) { if !m.screens[i].name.is_empty() { return m.screens[i].name.clone() } }
     orquestator.store.folder_name(m.folder_of(pane))
+}
+
+/// The shell the user chose for new consoles.
+fn Model.usual_shell(m: Model) -> orquestator.console.Shell { orquestator.console.shell_of(m.saved.shell) ?? .Cmd }
+
+/// The one of the focused console, for opening another like it.
+fn Model.focused_shell(m: Model) -> orquestator.console.Shell {
+    if m.desk.focus() is .Some(pane) { if m.screen(pane) is .Some(i) { return m.screens[i].shell } }
+    m.usual_shell()
 }
 
 /// True over the minimap of a document.

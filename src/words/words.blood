@@ -69,6 +69,8 @@ pub struct Words {
     pub not_text: str
     pub only_markdown: str
     pub too_many: str
+    pub shell: str
+    pub shell_missing: str
     pub note: str
     pub tip: str
     pub important: str
@@ -142,6 +144,8 @@ const ENGLISH: Words = Words {
     not_text: "this file isn't UTF-8, so editing it could damage it",
     only_markdown: "only Markdown files and folders can be opened here",
     too_many: "too many files at once: some were not opened",
+    shell: "new consoles use",
+    shell_missing: "isn't installed: opened with cmd",
     note: "Note",
     tip: "Tip",
     important: "Important",
@@ -215,6 +219,8 @@ const SPANISH: Words = Words {
     not_text: "este archivo no es UTF-8: editarlo podría dañarlo",
     only_markdown: "aquí solo se abren archivos Markdown y carpetas",
     too_many: "demasiados archivos a la vez: algunos no se abrieron",
+    shell: "consolas nuevas con",
+    shell_missing: "no está instalado: se abrió con cmd",
     note: "Nota",
     tip: "Consejo",
     important: "Importante",

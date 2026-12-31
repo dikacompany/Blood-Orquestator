@@ -45,7 +45,7 @@ pub fn main() -> u8 {
         let options = parse(std.os.args())
         let Loaded { saved, trouble } = load_settings()
         let opening = Opening {
-            key: 1, title: "Blood-Orquestator", w: WINDOW_W, h: WINDOW_H, shell: orquestator.console.default_shell(), floating: false, mode: standard(false)
+            key: 1, title: "Blood-Orquestator", w: WINDOW_W, h: WINDOW_H, shells: orquestator.console.installed(), floating: false, mode: standard(false)
         }
         let host = Host.open(opening, move saved)
         if !host.window.is_open() {
@@ -56,7 +56,7 @@ pub fn main() -> u8 {
         let start = std.sys.Clock.now()
         for path in options.paths {
             let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
-            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", .None, start) }
+            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", host.model.usual_shell(), .None, start) }
         }
         host.refresh_documents()
         if !trouble.is_empty() { host.say(trouble, start) }
