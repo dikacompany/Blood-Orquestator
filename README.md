@@ -83,6 +83,7 @@ blood-orquestator.exe C:\project C:\other notes.md  # opens each one in a pane
 | Take a console out | Drag its header out of the pane area, for example towards the tabs, or press `⇱` |
 | Bring it back | Drag its window over the main one, or press `⇲`. With `Ctrl` it stays loose |
 | Edit a Markdown file | `✎` in its header or `Ctrl+E`; the same again goes back to the preview. `●` means there are unsaved changes |
+| Open a Markdown file | Drop it on the window from the Explorer, press **+ md**, or click it in the sidebar. A dropped folder opens a console in it |
 | Move around a document | Click or drag the minimap, or use the wheel |
 | Copy and paste | `Ctrl+C` with text selected and `Ctrl+V`, or right-click |
 

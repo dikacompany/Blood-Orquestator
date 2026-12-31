@@ -84,6 +84,7 @@ blood-orquestator.exe C:\proyecto C:\otro notas.md  # abre cada uno en un panel
 | Soltar una consola | Arrastra su cabecera fuera de la zona de paneles, por ejemplo hacia la barra de pestañas, o pulsa `⇱` |
 | Devolverla | Arrastra su ventana sobre la principal, o pulsa `⇲`. Con `Ctrl` se queda suelta |
 | Editar un Markdown | `✎` en su cabecera o `Ctrl+E`; otra vez para volver a la vista previa. `●` indica cambios sin guardar |
+| Abrir un Markdown | Suéltalo sobre la ventana desde el Explorador, pulsa **+ md** o haz clic en él en la barra lateral. Una carpeta soltada abre una consola en ella |
 | Recorrer un documento | Pulsa o arrastra el minimapa, o usa la rueda |
 | Copiar y pegar | `Ctrl+C` con texto seleccionado y `Ctrl+V`, o clic derecho |
 

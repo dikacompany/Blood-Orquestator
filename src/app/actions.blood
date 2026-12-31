@@ -51,6 +51,23 @@ fn Host.open_document(mut h: Host, path: str, now: u64) needs { ui.WindowHost, o
     h.arrange(now)
 }
 
+/// Enough for a handful of notes, and not for a whole disk dropped by mistake.
+const MAX_DROPPED: u64 = 12
+
+fn Host.open_dropped(mut h: Host, paths: Vec<str>, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env } {
+    let refused = false
+    let opened: u64 = 0
+    for path in paths {
+        let folder = orquestator.store.is_folder(path)
+        if !folder && !orquestator.store.is_markdown(path) { refused = true; continue }
+        if opened == MAX_DROPPED { h.say(h.model.words.too_many.clone(), now); break }
+        opened += 1
+        if folder { h.open_console(path, "", .None, now) } else { h.open_document(path, now) }
+    }
+    if refused { h.say(h.model.words.only_markdown.clone(), now) }
+    h.refresh_documents()
+}
+
 fn Host.keep(mut h: Host, now: u64) needs { orquestator.store.Settings } {
     orquestator.store.Settings.save(h.model.saved) catch { orquestator.store.StoreError.Damaged | orquestator.store.StoreError.Unavailable => h.say(h.model.words.settings_failed.clone(), now) }
     h.unsynced = true

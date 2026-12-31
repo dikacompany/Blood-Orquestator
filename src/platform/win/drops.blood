@@ -1,0 +1,29 @@
+namespace orquestator.win
+
+const MAX_DROP_BYTES: u64 = 262144
+
+pub extern service DropsNative {
+    fn accept(window: Option<WindowHandle>) = "orquestator_accept_drops"
+    fn has(window: Option<WindowHandle>) -> i32 = "orquestator_has_drop"
+    fn take(window: Option<WindowHandle>, mut out: [u8]) -> u64 = "orquestator_take_drop"
+}
+
+/// Files dragged in from the Explorer.
+pub service Drops {
+    fn accept(host: u64)
+    /// The paths dropped since the last time, usually none.
+    fn take(host: u64) -> Vec<str>
+}
+
+pub layer Drops.Windows: Drops needs { Native, DropsNative } {
+    fn accept(host: u64) { DropsNative.accept(Native.window_of(host)) }
+    fn take(host: u64) -> Vec<str> {
+        let window = Native.window_of(host)
+        if DropsNative.has(window) == 0 { return [] }
+        let out = Vec.filled<u8>(MAX_DROP_BYTES, 0)
+        let len = DropsNative.take(window, mut out.slice_mut(0, MAX_DROP_BYTES))
+        if len == 0 || len > MAX_DROP_BYTES { return [] }
+        let text = std.text.from_utf8_lossy(out.view_of()[0..len])
+        [line.clone() for line in text.split("\n") if !line.is_empty()]
+    }
+}

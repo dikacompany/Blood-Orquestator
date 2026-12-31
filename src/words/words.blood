@@ -67,6 +67,8 @@ pub struct Words {
     pub changed_outside: str
     pub unsaved: str
     pub not_text: str
+    pub only_markdown: str
+    pub too_many: str
     pub note: str
     pub tip: str
     pub important: str
@@ -138,6 +140,8 @@ const ENGLISH: Words = Words {
     changed_outside: "another program changed this file: Ctrl+S again to overwrite it",
     unsaved: "there are unsaved changes: Ctrl+S to save, or repeat to discard them",
     not_text: "this file isn't UTF-8, so editing it could damage it",
+    only_markdown: "only Markdown files and folders can be opened here",
+    too_many: "too many files at once: some were not opened",
     note: "Note",
     tip: "Tip",
     important: "Important",
@@ -209,6 +213,8 @@ const SPANISH: Words = Words {
     changed_outside: "otro programa cambió este archivo: Ctrl+S otra vez para sobrescribirlo",
     unsaved: "hay cambios sin guardar: Ctrl+S para guardar, o repite para descartarlos",
     not_text: "este archivo no es UTF-8: editarlo podría dañarlo",
+    only_markdown: "aquí solo se abren archivos Markdown y carpetas",
+    too_many: "demasiados archivos a la vez: algunos no se abrieron",
     note: "Nota",
     tip: "Consejo",
     important: "Importante",

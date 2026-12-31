@@ -23,7 +23,7 @@ layer Desk1: orquestator.win.Screens, Hand {
     fn fade(_host: u64, _alpha: f32) {}
 }
 
-layer Quiet: orquestator.win.Placement, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+layer Quiet: orquestator.win.Drops, orquestator.win.Placement, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
     fn watch(_host: u64, _on: bool) {}
     fn grabbed(_host: u64) -> Option<orquestator.win.Grip> { .None }
     fn place(_host: u64, _to: orquestator.win.Frame) {}
@@ -31,6 +31,8 @@ layer Quiet: orquestator.win.Placement, orquestator.win.Desktop, orquestator.win
     fn is_maximized(_host: u64) -> bool { false }
     fn maximize(_host: u64, _on: bool) {}
     fn see_through(_host: u64, _on: bool) {}
+    fn accept(_host: u64) {}
+    fn take(_host: u64) -> Vec<str> { [] }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
@@ -55,7 +57,7 @@ fn text_of(h: Host) -> str {
 
 /// Turns the fleet until some window shows `want`.
 fn wait_text(mut f: Fleet, want: str) -> bool
-    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
 {
     let start = std.sys.Clock.now()
     while std.sys.Clock.now() - start < LIMIT_NS {
@@ -326,7 +328,9 @@ layer OneScreen: orquestator.win.Screens, orquestator.win.Placement, Mover {
     fn see_through(_host: u64, _on: bool) {}
 }
 
-layer Still: orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+layer Still: orquestator.win.Drops, orquestator.win.Desktop, orquestator.win.TitleBar, orquestator.store.Settings {
+    fn accept(_host: u64) {}
+    fn take(_host: u64) -> Vec<str> { [] }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
@@ -407,5 +411,33 @@ test "the settings panel opens, changes things and closes from outside" {
         assert opened
         assert std.f32.abs(opacity - 0.85) < 0.011
         assert closed
+    }
+}
+
+@target(os: "windows")
+test "dropped Markdown opens once, folders open consoles and the rest is refused" {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
+        let dir = std.r#test.TempDir.with_prefix("orq")?
+        let base = dir.path().clone()
+        let ready = orquestator.store.write_document("$base\\uno.md", "# uno") && orquestator.store.write_document("$base\\DOS.MD", "# dos")
+            && orquestator.store.write_document("$base\\foto.png", "x")
+        let h = Host.open(Opening {
+            key: 1, title: "test", w: 1200.0, h: 700.0, shell: orquestator.console.default_shell(), floating: false, mode: .Headless {}
+        }, orquestator.store.Saved { blood: false })
+        h.open_dropped(["$base\\uno.md", "$base\\DOS.MD"], 0)
+        let two = h.model.papers.len() == 2 && h.model.solved.panes.len() == 2 && h.model.notice.is_empty()
+        h.open_dropped(["$base\\uno.md"], 0)
+        let once = h.model.papers.len() == 2 && h.model.desk.focus() == .Some(h.model.papers[0].id)
+        h.open_dropped(["$base\\foto.png"], 0)
+        let refused = h.model.papers.len() == 2 && h.model.notice == h.model.words.only_markdown
+        h.open_dropped(["C:\\Windows"], 0)
+        let console = h.sessions.len() == 1 && h.model.screens[0].folder == "C:\\Windows"
+        h.close()
+        dir.close()?
+        assert ready
+        assert two
+        assert once
+        assert refused
+        assert console
     }
 }

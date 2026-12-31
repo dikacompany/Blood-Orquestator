@@ -233,11 +233,26 @@ fn Fleet.follow_grab(mut f: Fleet) needs { orquestator.win.Screens, orquestator.
 }
 
 /// Puts each window in agreement with the settings that belong to the system.
-fn Fleet.dress(f: Fleet) needs { orquestator.win.Placement } {
+fn Fleet.dress(f: Fleet) needs { orquestator.win.Placement, orquestator.win.Drops } {
     for h in f.hosts {
         let handle = h.window.host_handle()
+        orquestator.win.Drops.accept(handle)
         orquestator.win.Placement.watch(handle, h.model.saved.live_move)
         orquestator.win.Placement.see_through(handle, h.model.saved.solid() < 1.0)
+    }
+}
+
+/// Opens what was dropped on any window: Markdown files as documents and folders as consoles. A
+/// window with a single console passes it on to the main one.
+fn Fleet.receive_drops(mut f: Fleet, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Drops, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env }
+{
+    for i in 0..f.hosts.len() {
+        let dropped = orquestator.win.Drops.take(f.hosts[i].window.host_handle())
+        if dropped.is_empty() { continue }
+        let .Some(to) = f.main() else { f.hosts[i].say(f.hosts[i].model.words.main_closed.clone(), now); continue }
+        f.hosts[to].open_dropped(dropped, now)
+        orquestator.win.Screens.raise(f.hosts[to].window.host_handle())
     }
 }
 
@@ -289,7 +304,7 @@ fn Fleet.close_finished(mut f: Fleet) needs { ui.WindowHost, pty.PtySys, std.os.
 
 /// One round for every window. Only the first waits; Windows wakes it for the others too.
 fn Fleet.turn(mut f: Fleet)
-    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.Drops, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
 {
     let start = std.sys.Clock.now()
     let rest: u64 = if f.carry is .Some(_) || f.grab is .Some(_) { CARRY_WAIT_MS } else { EMPTY_WAIT_MS }
@@ -299,6 +314,7 @@ fn Fleet.turn(mut f: Fleet)
         rest = 0
     }
     let now = std.sys.Clock.now()
+    f.receive_drops(now)
     f.run_errands(now)
     f.follow_pointer(now)
     f.follow_grab()

@@ -38,7 +38,7 @@ fn load_settings() -> Loaded needs { orquestator.store.Settings } {
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, pty.PtySys, std.os.Libc
+        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, orquestator.win.DropsNative, orquestator.win.Drops.Windows, pty.PtySys, std.os.Libc
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio
         orquestator.store.Settings.AppData, orquestator.win.Native, orquestator.win.TitleBar.Windows
     } {
@@ -56,7 +56,7 @@ pub fn main() -> u8 {
         let start = std.sys.Clock.now()
         for path in options.paths {
             let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
-            if (std.text.ascii_lower_str(full)).ends_with(".md") { host.open_document(full, start) } else { host.open_console(full, "", .None, start) }
+            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", .None, start) }
         }
         host.refresh_documents()
         if !trouble.is_empty() { host.say(trouble, start) }
