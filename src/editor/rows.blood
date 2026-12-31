@@ -1,0 +1,135 @@
+namespace orquestator.editor
+
+const TAB_CELLS: u64 = 4
+
+/// A line as it is shown: a long one takes several rows.
+@derive(Copy, Eq, Show)
+pub struct Row { pub line: u64, pub start: u64, pub end: u64 }
+
+/// How many cells of a fixed-width font the character at `at` takes.
+fn cells_at(line: str, at: u64) -> u64 {
+    let b = line.byte(at)
+    if b == '\t' { return TAB_CELLS }
+    if b < 128 { return 1 }
+    line[at..next_in(line, at)].str_width()
+}
+
+/// Splits the text into rows of up to `columns` cells, between words when it can.
+pub fn Buffer.rows(b: Buffer, columns: u64) -> Vec<Row> {
+    let room = std.num.max(columns, 8)
+    let out: Vec<Row> = []
+    for i in 0..b.lines.len() {
+        let line: view str = b.lines[i]
+        let start: u64 = 0
+        let blank: u64 = 0
+        let used: u64 = 0
+        let at: u64 = 0
+        while at < line.len() {
+            let w = cells_at(line, at)
+            if used + w > room && at > start {
+                let cut = if blank > start { blank } else { at }
+                out.push(Row { line: i, start, end: cut })
+                start = cut
+                at = cut
+                used = 0
+                continue
+            }
+            used += w
+            let next = next_in(line, at)
+            if line.byte(at) == ' ' { blank = next }
+            at = next
+        }
+        out.push(Row { line: i, start, end: line.len() })
+    }
+    out
+}
+
+/// The row a place is on. Between two rows of a line it is the second.
+pub fn row_of(rows: Vec<Row>, p: Pos) -> u64 {
+    let low: u64 = 0
+    let high = rows.len()
+    while high - low > 1 {
+        let mid = low + (high - low) / 2
+        let r = rows[mid]
+        if r.line < p.line || (r.line == p.line && r.start <= p.byte) { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// Cells from the start of its row to a place.
+pub fn Buffer.column_of(b: Buffer, r: Row, p: Pos) -> u64 {
+    let line: view str = b.lines[r.line]
+    let used: u64 = 0
+    let at = r.start
+    while at < std.num.min(p.byte, r.end) { used += cells_at(line, at); at = next_in(line, at) }
+    used
+}
+
+/// The place nearest to a cell of a row.
+pub fn Buffer.pos_at(b: Buffer, rows: Vec<Row>, row: u64, column: u64) -> Pos {
+    let r = rows[std.num.min(row, rows.len() - 1)]
+    let line: view str = b.lines[r.line]
+    let used: u64 = 0
+    let at = r.start
+    while at < r.end {
+        let w = cells_at(line, at)
+        if used + w > column { break }
+        used += w
+        at = next_in(line, at)
+    }
+    // the end of a row that goes on is the start of the next one, so stay before it.
+    if at == r.end && r.end < line.len() && at > r.start { at = prev_in(line, at) }
+    Pos { line: r.line, byte: at }
+}
+
+/// Moves up or down by rows, remembering the column across shorter ones.
+pub fn Buffer.go_rows(mut b: Buffer, rows: Vec<Row>, by: i64, select: bool) {
+    let here = row_of(rows, b.caret)
+    let column = b.goal ?? b.column_of(rows[here], b.caret)
+    let target = here.to_i64() + by
+    if target < 0 { b.place(HOME, select) } else if target.to_u64() >= rows.len() { b.go(.Bottom, select) } else {
+        b.place(b.pos_at(rows, target.to_u64(), column), select)
+    }
+    b.goal = .Some(column)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Tone { Text, Heading, Marker, Quote, Code }
+
+/// What each line is in Markdown, to colour it. It looks at the start of the line and at fences.
+pub fn Buffer.tones(b: Buffer) -> Vec<Tone> {
+    let fenced = false
+    let out: Vec<Tone> = []
+    for line in b.lines {
+        let text = std.text.trim_view(line)
+        if text.starts_with("```") || text.starts_with("~~~") { fenced = !fenced; out.push(.Code); continue }
+        out.push(if fenced { .Code } else if text.starts_with("#") { .Heading } else if text.starts_with(">") { .Quote } else if marker_of(line) is .Some(_) { .Marker } else { .Text })
+    }
+    out
+}
+
+/// A stretch of a row to draw in one go, at its cell.
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub column: u64 }
+
+/// Wide characters go one by one, so that the caret always falls where they are drawn.
+pub fn Buffer.pieces(b: Buffer, r: Row) -> Vec<Piece> {
+    let line: view str = b.lines[r.line]
+    let out: Vec<Piece> = []
+    let at = r.start
+    let column: u64 = 0
+    let open = false
+    while at < r.end {
+        let w = cells_at(line, at)
+        let next = next_in(line, at)
+        if line.byte(at) == '\t' { open = false } else {
+            if !open || w != 1 { out.push(Piece { text: "", column }) }
+            let last = out.len() - 1
+            out[last].text.push(line[at..next])
+            open = w == 1
+        }
+        column += w
+        at = next
+    }
+    out
+}

@@ -1,0 +1,163 @@
+namespace orquestator.layout
+
+const ALIGNED_PT: f32 = 1.5
+const EDGE_ZONE_PT: f32 = 20.0
+/// The middle third of a pane swaps; the rest docks against the nearest side.
+const SWAP_ZONE: f32 = 0.33
+
+/// Up to three go side by side, since a console needs width; from four on they form rows.
+fn columns_for(count: u64) -> u64 {
+    if count <= 3 { return std.num.max(count, 1) }
+    let side: u64 = 1
+    while side * side < count { side += 1 }
+    side
+}
+
+/// An even grid, read from left to right and top to bottom. A short last row shares its width.
+pub fn Tree.mosaic(panes: Vec<u64>) -> Tree {
+    let t = Tree.new()
+    let columns = columns_for(panes.len())
+    for i in 0..panes.len() {
+        if i % columns == 0 { t.dock(panes[i], .None, .Bottom) } else { t.dock(panes[i], .Some(panes[i - 1]), .Right) }
+    }
+    t
+}
+
+/// Where a pane being dragged can land.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    Beside { pane: u64, side: Side }
+    Swap { pane: u64 }
+    /// Along a whole side of the stage.
+    Edge { side: Side }
+}
+
+fn edge_at(b: Rect, x: f32, y: f32) -> Option<Side> {
+    if x < b.x + EDGE_ZONE_PT { return .Some(.Left) }
+    if x >= b.x + b.w - EDGE_ZONE_PT { return .Some(.Right) }
+    if y >= b.y + b.h - EDGE_ZONE_PT { return .Some(.Bottom) }
+    .None
+}
+
+/// `held` is the pane being moved, or `.None` when it comes from another window. The top edge isn't
+/// a target: the headers are there, and dragging past it takes the pane out.
+pub fn Solved.spot_at(s: Solved, bounds: Rect, x: f32, y: f32, held: Option<u64>) -> Option<Spot> {
+    if !bounds.contains(x, y) { return .None }
+    if s.panes.is_empty() { return .Some(.Edge { side: .Right }) }
+    if s.panes.len() > 1 { if edge_at(bounds, x, y) is .Some(side) { return .Some(.Edge { side }) } }
+    let .Some(over) = s.pane_at(x, y) else { return .None }
+    if held == .Some(over.pane) { return .None }
+    let r = over.rect
+    let inner = Rect { x: r.x + r.w * SWAP_ZONE, y: r.y + r.h * SWAP_ZONE, w: r.w * (1.0f32 - SWAP_ZONE * 2.0), h: r.h * (1.0f32 - SWAP_ZONE * 2.0) }
+    if held is .Some(_) && inner.contains(x, y) { return .Some(.Swap { pane: over.pane }) }
+    .Some(.Beside { pane: over.pane, side: nearest_side(r, x, y) })
+}
+
+/// The area to highlight for a spot.
+pub fn Solved.spot_rect(s: Solved, bounds: Rect, spot: Spot) -> Rect {
+    match spot {
+        .Swap { pane } => s.rect_of(pane) ?? bounds
+        .Beside { pane, side } => half(s.rect_of(pane) ?? bounds, side)
+        .Edge { side } => {
+            if s.panes.is_empty() { return bounds }
+            let h = half(bounds, side)
+            match side {
+                .Left => Rect { w: h.w * 0.6, ..h }
+                .Right => Rect { x: h.x + h.w * 0.4, w: h.w * 0.6, ..h }
+                .Top => Rect { h: h.h * 0.6, ..h }
+                .Bottom => Rect { y: h.y + h.h * 0.4, h: h.h * 0.6, ..h }
+            }
+        }
+    }
+}
+
+/// Puts a pane that isn't in the tree at a spot.
+pub fn Tree.land(mut t: Tree, pane: u64, spot: Spot) {
+    match spot {
+        .Beside { pane: target, side } => t.dock(pane, .Some(target), side)
+        .Swap { pane: target } => t.dock(pane, .Some(target), .Right)
+        .Edge { side } => t.dock(pane, .None, side)
+    }
+}
+
+/// Moves a pane that is already in the tree. False when nothing changes.
+pub fn Tree.settle(mut t: Tree, pane: u64, spot: Spot) -> bool {
+    match spot {
+        .Swap { pane: other } => t.swap(pane, other)
+        .Beside { pane: target, side } => t.move_pane(pane, target, side)
+        .Edge { side } => {
+            if t.panes().len() < 2 || !t.remove(pane) { return false }
+            t.dock(pane, .None, side)
+            true
+        }
+    }
+}
+
+pub fn Tree.swap(mut t: Tree, a: u64, b: u64) -> bool {
+    let (.Some(at), .Some(to)) = (t.find(a), t.find(b)) else { return false }
+    if at == to { return false }
+    t.nodes[at].kind = .Leaf { pane: b }
+    t.nodes[to].kind = .Leaf { pane: a }
+    true
+}
+
+fn Divider.position(d: Divider) -> f32 { if d.axis == .Row { d.rect.x } else { d.rect.y } }
+
+fn Divider.span(d: Divider) -> (f32, f32) {
+    if d.axis == .Row { (d.rect.y, d.rect.y + d.rect.h) } else { (d.rect.x, d.rect.x + d.rect.w) }
+}
+
+/// `d` and the ones that continue it in a straight line across the mosaic.
+fn Solved.line_of(s: Solved, d: Divider, gap: f32) -> Vec<Divider> {
+    let line: Vec<Divider> = [d]
+    let grown = true
+    while grown {
+        grown = false
+        for other in s.dividers {
+            if other.axis != d.axis || std.f32.abs(other.position() - d.position()) > ALIGNED_PT || line.contains(other) { continue }
+            let (from, to) = other.span()
+            let touches = false
+            for l in line {
+                let (a, b) = l.span()
+                if std.f32.abs(from - b) <= gap + ALIGNED_PT || std.f32.abs(a - to) <= gap + ALIGNED_PT { touches = true }
+            }
+            if touches { line.push(other); grown = true }
+        }
+    }
+    line
+}
+
+/// The dividers under a point with everything aligned to them. At a crossing it is both lines, so
+/// a corner can be dragged in any direction. `alone` takes just the one divider.
+pub fn Solved.grab(s: Solved, x: f32, y: f32, slop: f32, gap: f32, alone: bool) -> Vec<Divider> {
+    let held: Vec<Divider> = []
+    for axis in [Axis.Row, Axis.Column] {
+        for d in s.dividers {
+            if d.axis != axis { continue }
+            let r = d.rect
+            let near = Rect { x: r.x - slop, y: r.y - slop, w: r.w + slop * 2.0, h: r.h + slop * 2.0 }
+            if !near.contains(x, y) { continue }
+            if alone { return [d] }
+            for l in s.line_of(d, gap) { held.push(l) }
+            break
+        }
+    }
+    held
+}
+
+/// Moves dividers taken with `grab`. Aligned ones stop together at the first that runs out of room.
+pub fn Tree.drag_all(mut t: Tree, held: Vec<Divider>, x: f32, y: f32) {
+    for axis in [Axis.Row, Axis.Column] {
+        let low = -std.f32.INFINITY
+        let high = std.f32.INFINITY
+        for d in held {
+            if d.axis != axis { continue }
+            let room = std.f32.min(MIN_PANE_PT, (d.trail - d.lead) * 0.5)
+            low = std.f32.max(low, d.lead + room)
+            high = std.f32.min(high, d.trail - room)
+        }
+        if low > high { continue }
+        let pos = std.f32.clamp(if axis == .Row { x } else { y }, low, high)
+        for d in held { if d.axis == axis { t.drag(d, pos) } }
+    }
+}

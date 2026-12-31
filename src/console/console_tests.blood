@@ -1,0 +1,54 @@
+namespace orquestator.console
+
+const LIMIT_NS: u64 = 15000000000
+
+/// Reads until `want` shows up. False when the program ends or the time runs out first.
+fn wait_for(mut s: Session, mut out: std.bytes.Bytes, want: str) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    let start = std.sys.Clock.now()
+    while std.sys.Clock.now() - start < LIMIT_NS {
+        s.read(mut out)
+        if std.text.from_utf8_lossy(out).contains(want) { return true }
+        if !(s.life is .Running) { return false }
+        std.sys.Clock.sleep(std.time.millis(5))
+    }
+    false
+}
+
+@target(os: "windows")
+test "cmd starts in the folder, takes input, tells where it is and ends" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Host } {
+        let s = Session.start(1, default_shell(), "C:\\Windows", vt.GridSize.new(24, 80))?
+        let out = std.bytes.Bytes.new()
+        let greeted = wait_for(mut s, mut out, "C:\\Windows>")
+        let sent = s.write("set /a 40+2\r")
+        let answered = wait_for(mut s, mut out, "42")
+        let screen = Screen.new(1, "C:\\Windows", vt.GridSize.new(24, 80), Type {
+            metrics: ui.terminal.CellMetrics.default_mono(), size: 13.0, regular: 4, bold: 4, italic: 4
+        })
+        let wishes: Vec<ui.terminal.PaneAction> = []
+        screen.pane.feed(out, 0, mut wishes)
+        let told = false
+        for w in wishes { if w is .CwdChanged(folder) { if folder.contains("Windows") { told = true } } }
+        s.write("exit 3\r")
+        let _ = wait_for(mut s, mut out, "never printed")
+        let life = s.life
+        s.close()
+        assert greeted
+        assert sent
+        assert answered
+        assert told
+        assert life == .Ended { code: .Some(3) }
+    }
+}
+
+@target(os: "windows")
+test "a folder that doesn't exist is an error" {
+    provide { pty.PtySys, std.os.Libc, std.sys.Host } {
+        let failed = false
+        match try Session.start(1, default_shell(), "C:\\no such folder", vt.GridSize.new(24, 80)) {
+            .Ok(s) => s.close()
+            .Err(_) => failed = true
+        }
+        assert failed
+    }
+}

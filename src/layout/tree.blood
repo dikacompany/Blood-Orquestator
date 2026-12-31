@@ -1,0 +1,317 @@
+namespace orquestator.layout
+
+const NONE: u64 = std.u64.MAX
+
+/// How much two sibling panes keep at least when the divider between them is dragged.
+pub const MIN_PANE_PT: f32 = 90.0
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+@derive(Copy, Eq, Show)
+pub enum Axis { Row, Column }
+
+@derive(Copy, Eq, Show)
+pub enum Side { Left, Right, Top, Bottom }
+
+fn Side.axis(s: Side) -> Axis {
+    match s { .Left | .Right => .Row, .Top | .Bottom => .Column }
+}
+
+fn Side.is_after(s: Side) -> bool { s is .Right | .Bottom }
+
+@derive(Copy, Eq, Show)
+pub struct PaneRect { pub pane: u64, pub rect: Rect }
+
+/// `lead` and `trail` bound the two neighbours it separates, along its axis.
+@derive(Copy, Eq, Show)
+pub struct Divider {
+    pub split: u64
+    pub index: u64
+    pub axis: Axis
+    pub rect: Rect
+    pub lead: f32
+    pub trail: f32
+}
+
+/// The space a node of the tree takes.
+@derive(Copy)
+struct Area { node: u64, rect: Rect }
+
+/// `areas` is for the tree itself: what changes its shape needs to know where everything is.
+pub struct Solved { pub panes: Vec<PaneRect>, pub dividers: Vec<Divider>, areas: Vec<Area> = [] }
+
+pub fn Solved.rect_of(s: Solved, pane: u64) -> Option<Rect> {
+    for p in s.panes { if p.pane == pane { return .Some(p.rect) } }
+    .None
+}
+
+pub fn Solved.pane_at(s: Solved, x: f32, y: f32) -> Option<PaneRect> {
+    for p in s.panes { if p.rect.contains(x, y) { return .Some(p) } }
+    .None
+}
+
+/// `slop` widens the thin divider so it is easy to grab.
+pub fn Solved.divider_at(s: Solved, x: f32, y: f32, slop: f32) -> Option<Divider> {
+    for d in s.dividers {
+        let r = d.rect
+        let grab = match d.axis {
+            .Row => Rect { x: r.x - slop, w: r.w + slop * 2.0, ..r }
+            .Column => Rect { y: r.y - slop, h: r.h + slop * 2.0, ..r }
+        }
+        if grab.contains(x, y) { return .Some(d) }
+    }
+    .None
+}
+
+enum Kind {
+    Free
+    Leaf { pane: u64 }
+    Split { axis: Axis, kids: Vec<u64> }
+}
+
+struct Node { parent: u64, weight: f32, kind: Kind }
+
+/// Splits hold any number of children, so three consoles side by side are one row of three and
+/// opening a fourth takes the same share from each.
+pub struct Tree { priv nodes: Vec<Node>, priv root: u64 }
+
+pub fn Tree.new() -> Tree { Tree { nodes: [], root: NONE } }
+
+pub fn Tree.is_empty(t: Tree) -> bool { t.root == NONE }
+
+fn Tree.put(mut t: Tree, move node: Node) -> u64 {
+    for i in 0..t.nodes.len() {
+        if t.nodes[i].kind is .Free { t.nodes[i] = move node; return i }
+    }
+    t.nodes.push(move node)
+    t.nodes.len() - 1
+}
+
+fn Tree.find(t: Tree, pane: u64) -> Option<u64> {
+    for i in 0..t.nodes.len() {
+        if t.nodes[i].kind is .Leaf { pane: p } { if p == pane { return .Some(i) } }
+    }
+    .None
+}
+
+pub fn Tree.contains(t: Tree, pane: u64) -> bool { t.find(pane) is .Some(_) }
+
+fn Tree.kids(t: Tree, at: u64) -> Vec<u64> {
+    match t.nodes[at].kind { .Split { kids, .. } => kids.clone(), .Leaf { .. } | .Free => [] }
+}
+
+fn Tree.position(t: Tree, parent: u64, child: u64) -> u64 {
+    let kids = t.kids(parent)
+    for i in 0..kids.len() { if kids[i] == child { return i } }
+    0
+}
+
+/// Panes from left to right and top to bottom.
+pub fn Tree.panes(t: Tree) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !t.is_empty() { t.collect(t.root, mut out) }
+    out
+}
+
+fn Tree.collect(t: Tree, at: u64, mut out: Vec<u64>) {
+    match t.nodes[at].kind {
+        .Leaf { pane } => out.push(pane)
+        .Split { kids, .. } => { for k in kids { t.collect(k, mut out) } }
+        .Free => {}
+    }
+}
+
+/// Puts `pane` against one side of `target`, or at the end of the row when there is no target.
+pub fn Tree.dock(mut t: Tree, pane: u64, target: Option<u64>, side: Side) {
+    if t.is_empty() {
+        t.root = t.put(Node { parent: NONE, weight: 1.0, kind: .Leaf { pane } })
+        return
+    }
+    let at = match target { .Some(p) => t.find(p) ?? t.root, .None => t.root }
+    if target is .None {
+        if t.nodes[at].kind is .Split { axis, kids } {
+            if axis == side.axis() {
+                let end = if side.is_after() { kids.len() } else { 0 }
+                t.insert_child(at, end, pane)
+                return
+            }
+        }
+    }
+    let parent = t.nodes[at].parent
+    if parent != NONE {
+        let same = if t.nodes[parent].kind is .Split { axis, .. } { axis == side.axis() } else { false }
+        if same {
+            let index = t.position(parent, at) + (if side.is_after() { 1u64 } else { 0u64 })
+            t.insert_child(parent, index, pane)
+            return
+        }
+    }
+    t.wrap(at, pane, side)
+}
+
+fn Tree.insert_child(mut t: Tree, split: u64, index: u64, pane: u64) {
+    let total: f32 = 0.0
+    let siblings = t.kids(split)
+    for k in siblings { total += t.nodes[k].weight }
+    let id = t.put(Node { parent: split, weight: total / siblings.len().to_f32(), kind: .Leaf { pane } })
+    let kids: Vec<u64> = []
+    for i in 0..siblings.len() {
+        if i == index { kids.push(id) }
+        kids.push(siblings[i])
+    }
+    if index >= siblings.len() { kids.push(id) }
+    t.set_kids(split, move kids)
+}
+
+fn Tree.set_kids(mut t: Tree, split: u64, move kids: Vec<u64>) {
+    if t.nodes[split].kind is .Split { axis, .. } {
+        t.nodes[split].kind = .Split { axis, kids: move kids }
+    }
+}
+
+/// Replaces the node `at` with a split that holds it and the new pane.
+fn Tree.wrap(mut t: Tree, at: u64, pane: u64, side: Side) {
+    let parent = t.nodes[at].parent
+    let split = t.put(Node { parent, weight: t.nodes[at].weight, kind: .Split { axis: side.axis(), kids: [] } })
+    let leaf = t.put(Node { parent: split, weight: 1.0, kind: .Leaf { pane } })
+    t.set_kids(split, if side.is_after() { [at, leaf] } else { [leaf, at] })
+    t.nodes[at].parent = split
+    t.nodes[at].weight = 1.0
+    t.swap_child(parent, at, split)
+}
+
+fn Tree.swap_child(mut t: Tree, parent: u64, old: u64, new: u64) {
+    if parent == NONE { t.root = new; return }
+    t.set_kids(parent, [if k == old { new } else { k } for k in t.kids(parent)])
+}
+
+/// The space it leaves goes to its siblings. False when it wasn't there.
+pub fn Tree.remove(mut t: Tree, pane: u64) -> bool {
+    let .Some(at) = t.find(pane) else { return false }
+    let parent = t.nodes[at].parent
+    t.nodes[at].kind = .Free
+    if parent == NONE { t.root = NONE; return true }
+    let rest = [k for k in t.kids(parent) if k != at]
+    if rest.len() != 1 { t.set_kids(parent, move rest); return true }
+    let last = rest[0]
+    let grand = t.nodes[parent].parent
+    t.nodes[last].weight = t.nodes[parent].weight
+    t.nodes[last].parent = grand
+    t.nodes[parent].kind = .Free
+    t.swap_child(grand, parent, last)
+    if grand != NONE { t.flatten(grand, last) }
+    true
+}
+
+/// A row directly inside a row reads as one row, so its children move up.
+fn Tree.flatten(mut t: Tree, parent: u64, child: u64) {
+    let same = match (t.nodes[parent].kind, t.nodes[child].kind) {
+        (.Split { axis: a, .. }, .Split { axis: b, .. }) => a == b
+        _ => false
+    }
+    if !same { return }
+    let inner = t.kids(child)
+    let total: f32 = 0.0
+    for k in inner { total += t.nodes[k].weight }
+    let share = t.nodes[child].weight / total
+    let kids: Vec<u64> = []
+    for k in t.kids(parent) {
+        if k != child { kids.push(k); continue }
+        for i in inner {
+            t.nodes[i].parent = parent
+            t.nodes[i].weight = t.nodes[i].weight * share
+            kids.push(i)
+        }
+    }
+    t.nodes[child].kind = .Free
+    t.set_kids(parent, move kids)
+}
+
+pub fn Tree.move_pane(mut t: Tree, pane: u64, target: u64, side: Side) -> bool {
+    if pane == target || !t.contains(target) || !t.remove(pane) { return false }
+    t.dock(pane, .Some(target), side)
+    true
+}
+
+/// Moves a divider to `pos`, a coordinate along its axis. Only its two neighbours change size.
+pub fn Tree.drag(mut t: Tree, d: Divider, pos: f32) {
+    if d.split >= t.nodes.len() { return }
+    let kids = t.kids(d.split)
+    let span = d.trail - d.lead
+    if d.index + 1 >= kids.len() || span <= 0.0 { return }
+    let (a, b) = (kids[d.index], kids[d.index + 1])
+    let floor = std.f32.min(MIN_PANE_PT / span, 0.5)
+    let share = std.f32.clamp((pos - d.lead) / span, floor, 1.0f32 - floor)
+    let pair = t.nodes[a].weight + t.nodes[b].weight
+    t.nodes[a].weight = pair * share
+    t.nodes[b].weight = pair * (1.0f32 - share)
+}
+
+/// Gives every pane next to the divider the same size again.
+pub fn Tree.even_out(mut t: Tree, split: u64) {
+    if split >= t.nodes.len() { return }
+    for k in t.kids(split) { t.nodes[k].weight = 1.0 }
+}
+
+/// Sizes are shares of `bounds`, so any window size keeps the proportions.
+pub fn Tree.solve(t: Tree, bounds: Rect, gap: f32) -> Solved {
+    let out = Solved { panes: [], dividers: [] }
+    if !t.is_empty() { t.place(t.root, bounds, gap, mut out) }
+    out
+}
+
+fn Tree.place(t: Tree, at: u64, r: Rect, gap: f32, mut out: Solved) {
+    out.areas.push(Area { node: at, rect: r })
+    match t.nodes[at].kind {
+        .Free => {}
+        .Leaf { pane } => out.panes.push(PaneRect { pane, rect: r })
+        .Split { axis, kids } => {
+            let total: f32 = 0.0
+            for k in kids { total += t.nodes[k].weight }
+            let start = if axis == .Row { r.x } else { r.y }
+            let length = if axis == .Row { r.w } else { r.h }
+            let free = std.f32.max(0.0, length - gap * (kids.len() - 1).to_f32())
+            let used: f32 = 0.0
+            let lead = start
+            for i in 0..kids.len() {
+                let near = start + std.f32.round(free * used / total) + gap * i.to_f32()
+                used += t.nodes[kids[i]].weight
+                let far = start + std.f32.round(free * used / total) + gap * i.to_f32()
+                if i > 0 {
+                    out.dividers.push(Divider {
+                        split: at, index: i - 1, axis, lead, trail: far
+                        rect: if axis == .Row { Rect { x: near - gap, w: gap, ..r } } else { Rect { y: near - gap, h: gap, ..r } }
+                    })
+                }
+                lead = near
+                let child = if axis == .Row { Rect { x: near, w: far - near, ..r } } else { Rect { y: near, h: far - near, ..r } }
+                t.place(kids[i], child, gap, mut out)
+            }
+        }
+    }
+}
+
+/// The edge of `r` nearest to a point: where a dragged pane would land.
+pub fn nearest_side(r: Rect, x: f32, y: f32) -> Side {
+    let fx = if r.w > 0.0 { (x - r.x) / r.w } else { 0.5 }
+    let fy = if r.h > 0.0 { (y - r.y) / r.h } else { 0.5 }
+    let across = std.f32.min(fx, 1.0f32 - fx)
+    let down = std.f32.min(fy, 1.0f32 - fy)
+    if across <= down {
+        if fx < 0.5 { .Left } else { .Right }
+    } else if fy < 0.5 { .Top } else { .Bottom }
+}
+
+pub fn half(r: Rect, side: Side) -> Rect {
+    match side {
+        .Left => Rect { w: r.w * 0.5, ..r }
+        .Right => Rect { x: r.x + r.w * 0.5, w: r.w * 0.5, ..r }
+        .Top => Rect { h: r.h * 0.5, ..r }
+        .Bottom => Rect { y: r.y + r.h * 0.5, h: r.h * 0.5, ..r }
+    }
+}

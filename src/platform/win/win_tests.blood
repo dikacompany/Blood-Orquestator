@@ -1,0 +1,39 @@
+namespace orquestator.win
+
+test "only web and mail addresses can be opened" {
+    assert is_web_address("https://blood-lang.org")
+    assert is_web_address("HTTP://localhost:3000")
+    assert is_web_address("mailto:a@b.c")
+    assert !is_web_address("file:///C:/Windows/System32/calc.exe")
+    assert !is_web_address("C:\\Windows\\System32\\calc.exe")
+    assert !is_web_address("ms-settings:")
+    assert !is_web_address("")
+}
+
+const FROM: Frame = Frame { x: 100, y: 50, w: 800, h: 600 }
+const SCREEN: Frame = Frame { x: 0, y: 0, w: 1920, h: 1040 }
+
+test "the edge opposite to the one held stays still" {
+    assert (Grip {}).apply(FROM, 10, -5, 300, 200) == Frame { x: 110, y: 45, ..FROM }
+    assert (Grip { right: true }).apply(FROM, 50, 99, 300, 200) == Frame { w: 850, ..FROM }
+    assert (Grip { left: true, top: true }).apply(FROM, 30, 20, 300, 200) == Frame { x: 130, y: 70, w: 770, h: 580 }
+    let small = (Grip { left: true }).apply(FROM, 5000, 0, 300, 200)
+    assert small == Frame { x: 600, w: 300, ..FROM }
+    assert (Grip { bottom: true }).apply(FROM, 0, -5000, 300, 200).h == 200
+}
+
+test "dropping against an edge of the screen snaps" {
+    assert snap_at(900, 0, SCREEN) == .Some(.Maximized)
+    assert snap_at(900, 500, SCREEN) is .None
+    assert snap_at(0, 500, SCREEN) == .Some(.Area(Frame { x: 0, y: 0, w: 960, h: 1040 }))
+    assert snap_at(1919, 500, SCREEN) == .Some(.Area(Frame { x: 960, y: 0, w: 960, h: 1040 }))
+    assert snap_at(0, 0, SCREEN) == .Some(.Area(Frame { x: 0, y: 0, w: 960, h: 520 }))
+    assert snap_at(1919, 1035, SCREEN) == .Some(.Area(Frame { x: 960, y: 520, w: 960, h: 520 }))
+}
+
+test "a maximized window shrinks under the pointer" {
+    let f = under_pointer(960, 12, SCREEN, 800, 600)
+    assert f == Frame { x: 560, y: 0, w: 800, h: 600 }
+    let far = under_pointer(1900, 12, SCREEN, 800, 600)
+    assert far.x <= 1900 && far.x + far.w >= 1900
+}

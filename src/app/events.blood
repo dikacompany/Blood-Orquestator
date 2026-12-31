@@ -1,0 +1,340 @@
+namespace orquestator.app
+
+const DIVIDER_SLOP: f32 = 4.0
+const DRAG_START_PT: f32 = 6.0
+const BUSY_NS: u64 = 150000000
+/// How far past the edge of the stage a pane has to be dragged to come out.
+const PULL_OUT_PT: f32 = 12.0
+const LINE_PT: f32 = 40.0
+
+fn points(raw: i32) -> f32 { raw.to_f32() / 16.0 }
+
+fn is_left(ev: ui.engine.HostEvent) -> bool { ui.engine.button_from_mods(ev.mods) is .Left }
+
+fn Host.to_scene(mut h: Host, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    if h.window.event_input(ev, h.model.pointer_x, h.model.pointer_y) is .Some(input) {
+        h.scene.input_with(mut h.model, input, draw, on)
+        h.model.dirty = true
+    }
+}
+
+/// Passes an event to a console, with the position measured from its own corner.
+fn Host.to_console(mut h: Host, pane: u64, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let .Some(s) = h.model.screen(pane) else { return }
+    let .Some(r) = h.model.solved.rect_of(pane) else { return }
+    let b = h.model.body(r)
+    let is_pointer = ev.kind is ui.engine.EV_MOVE | ui.engine.EV_DOWN | ui.engine.EV_UP
+    let own = if is_pointer {
+        ui.engine.HostEvent { a: ev.a - (b.x * 16.0).to_i32(), b: ev.b - (b.y * 16.0).to_i32(), t_ns: now, ..ev }
+    } else { ui.engine.HostEvent { t_ns: now, ..ev } }
+    let context = ui.terminal.InputContext {
+        overlay_open: !(h.model.screens[s].pane.overlay is .None), has_selection: h.model.screens[s].pane.selection is .Some(_)
+    }
+    let ime = if ev.kind is ui.engine.EV_PREEDIT | ui.engine.EV_COMMIT { ui.field_ime_text(h.window.host_handle(), ev) } else { "" }
+    let metrics = h.model.screens[s].pane.metrics
+    let size = h.model.screens[s].pane.term.size()
+    let input = ui.terminal.translate_host_event(own, metrics, size, h.model.pointer_x - b.x, h.model.pointer_y - b.y, context, ime, mut h.tracker)
+    if input is .Some(i) { h.tell(pane, i, now) }
+}
+
+fn Host.stir(mut h: Host, press: bool) {
+    let area = h.model.stage()
+    if !h.model.saved.blood || !area.contains(h.model.pointer_x, h.model.pointer_y) { return }
+    let fx = (h.model.pointer_x - area.x) / area.w
+    let fy = (h.model.pointer_y - area.y) / area.h
+    if press { h.model.blood.press(fx, fy) } else { h.model.blood.stir(fx, fy) }
+}
+
+/// Holds the dividers at a point: all the aligned ones, or with Shift just the piece under it.
+fn Host.take_dividers(mut h: Host, x: f32, y: f32) {
+    let area = h.model.stage()
+    let gap = orquestator.theme.GAP
+    if !h.model.shift {
+        h.model.drag = .Dividers(h.model.solved.grab(x, y, DIVIDER_SLOP, gap, false))
+        return
+    }
+    h.model.drag = .Dividers(h.model.desk.grab_one(area, gap, x, y, DIVIDER_SLOP))
+    h.model.solved = h.model.desk.tabs[h.model.desk.active].tree.solve(area, gap)
+}
+
+/// Shift can be pressed or released halfway through a drag.
+fn Host.set_shift(mut h: Host, down: bool) {
+    if h.model.shift == down { return }
+    h.model.shift = down
+    h.model.dirty = true
+    let .Dividers(held) = h.model.drag else { return }
+    let .Some(first) = held.get_cloned(0) else { return }
+    for d in h.model.solved.dividers {
+        if d.split != first.split || d.index != first.index { continue }
+        let r = d.rect
+        // the line may have stopped before the pointer, so look for it where it is.
+        let x = std.f32.clamp(h.model.pointer_x, r.x, r.x + r.w)
+        let y = std.f32.clamp(h.model.pointer_y, r.y, r.y + r.h)
+        h.take_dividers(x, y)
+        return
+    }
+}
+
+fn Host.on_down(mut h: Host, ev: ui.engine.HostEvent, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    let (x, y) = (h.model.pointer_x, h.model.pointer_y)
+    let near = std.f32.abs(x - h.last_press_x) + std.f32.abs(y - h.last_press_y) < DRAG_START_PT
+    let double = near && now - h.last_press < DOUBLE_CLICK_NS
+    h.double = double
+    h.last_press = now
+    h.last_press_x = x
+    h.last_press_y = y
+    if h.model.settings {
+        if !is_left(ev) { return }
+        let inside = match h.scene.rect_of(settings_card()) { .Some(r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h, .None => false }
+        if inside { h.scene_pressed = true; h.to_scene(ev) } else { h.model.inbox.push(.Do(.ToggleSettings)) }
+        return
+    }
+    if h.model.rename is .Some(r) {
+        if h.on_name(r.pane, x, y) { h.scene_pressed = true; h.to_scene(ev); return }
+        h.model.inbox.push(.Do(.FinishRename))
+    }
+    if h.model.floating && y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - HEADER_BUTTONS_W {
+        if !is_left(ev) { return }
+        if double { h.model.inbox.push(.Do(.RenameFocused)) } else { h.model.errands.push(.Carry) }
+        return
+    }
+    let on_stage = h.model.stage().contains(x, y) && !h.model.is_modal()
+    if on_stage {
+        let held = h.model.solved.grab(x, y, DIVIDER_SLOP, orquestator.theme.GAP, false)
+        if !held.is_empty() {
+            if !is_left(ev) { return }
+            if double {
+                let at = h.model.desk.active
+                for d in held { h.model.desk.tabs[at].tree.even_out(d.split) }
+                h.arrange(now)
+            } else { h.take_dividers(x, y) }
+            return
+        }
+        if h.model.solved.pane_at(x, y) is .Some(p) {
+            if h.model.desk.focus() != .Some(p.pane) {
+                h.model.desk.set_focus(p.pane)
+                h.arrange(now)
+                h.refresh_documents()
+            }
+            if y >= h.model.body(p.rect).y { h.on_body_down(p.pane, ev, now); return }
+            if x < p.rect.x + p.rect.w - HEADER_BUTTONS_W {
+                if !is_left(ev) { return }
+                if double { h.model.inbox.push(.Do(.StartRename(p.pane))) } else { h.model.drag = .Pane { pane: p.pane, x, y, moving: false } }
+                return
+            }
+        }
+    }
+    if is_left(ev) { h.scene_pressed = true; h.to_scene(ev) }
+}
+
+/// True over the header of `pane`, where its name is.
+fn Host.on_name(h: Host, pane: u64, x: f32, y: f32) -> bool {
+    if h.model.floating { return y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - HEADER_BUTTONS_W }
+    let .Some(r) = h.model.solved.rect_of(pane) else { return false }
+    r.contains(x, y) && y < r.y + orquestator.theme.HEADER_H && x < r.x + r.w - HEADER_BUTTONS_W
+}
+
+fn Host.on_body_down(mut h: Host, pane: u64, ev: ui.engine.HostEvent, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    if is_left(ev) { h.stir(true) }
+    if h.model.paper(pane) is .Some(i) { if is_left(ev) { h.press_paper(i, now) }; return }
+    let .Some(s) = h.model.screen(pane) else { return }
+    // like cmd: the right button copies the selection, or pastes when there is none.
+    if ui.engine.button_from_mods(ev.mods) is .Right && !h.model.screens[s].owns_mouse() {
+        h.copy_or_paste(s, now)
+        return
+    }
+    h.grabbed = .Some(pane)
+    h.to_console(pane, ev, now)
+}
+
+fn Host.copy_or_paste(mut h: Host, s: u64, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let id = h.model.screens[s].id
+    if h.model.screens[s].pane.selection is .Some(_) {
+        h.tell(id, .Copy, now)
+        h.model.screens[s].pane.selection = .None
+        h.model.screens[s].pane.dirty = true
+    } else { h.tell(id, .Paste(""), now) }
+}
+
+fn Host.press_paper(mut h: Host, i: u64, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, std.sys.Fs } {
+    if h.press_map(i) { return }
+    if !h.on_editor(i) { h.click_paper(i, now); return }
+    let word = h.double
+    h.point_editor(i, if word { .Word } else if h.model.shift { .Extend } else { .Caret }, now)
+    if !word { h.selecting = .Some(h.model.papers[i].id) }
+}
+
+fn Host.click_paper(mut h: Host, i: u64, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, std.sys.Fs } {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return }
+    let b = h.model.body(r)
+    let halves = h.model.papers[i].halves(b.w)
+    let x = h.model.pointer_x - b.x - halves.preview_left() - column_left(halves.preview)
+    let y = h.model.pointer_y - b.y - PAGE_PAD + h.model.papers[i].scroll
+    let .Some(link) = h.model.papers[i].page.link_at(x, y) else { return }
+    if link.contains(":") { h.follow(.Url(link), now); return }
+    let file = link.split("#")[0].clone()
+    if file.is_empty() { return }
+    if !h.may_discard(.Link(h.model.papers[i].id), [h.model.papers[i].id], now) { return }
+    let folder = std.path.parent_in(.Windows, h.model.papers[i].path) ?? ""
+    let path = std.path.join_in(.Windows, folder, file.replace("/", "\\"))
+    if (std.text.ascii_lower_str(path)).ends_with(".md") && h.model.papers[i].follow(path) {
+        h.model.papers[i].fit(h.window, h.model.type, b.w, b.h)
+        h.model.dirty = true
+    } else { h.follow(.File { path, line: .None, col: .None }, now) }
+}
+
+fn Host.on_move(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let (x, y) = (h.model.pointer_x, h.model.pointer_y)
+    match h.model.drag {
+        .Dividers(held) => {
+            h.model.desk.drag(held, x, y)
+            h.arrange(now)
+            return
+        }
+        .Pane { pane, x: x0, y: y0, moving } => {
+            let far = std.f32.abs(x - x0) + std.f32.abs(y - y0) > DRAG_START_PT
+            let area = h.model.stage()
+            let out = x < area.x - PULL_OUT_PT || x > area.x + area.w + PULL_OUT_PT || y < area.y - PULL_OUT_PT || y > area.y + area.h + PULL_OUT_PT
+            if out {
+                h.model.drag = .None
+                h.model.ghost = .None
+                h.model.errands.push(.Detach { pane, carried: true })
+            } else { h.model.drag = .Pane { pane, x: x0, y: y0, moving: moving || far } }
+            h.model.dirty = true
+            return
+        }
+        .None => {}
+    }
+    if !h.model.settings { h.stir(false) }
+    if h.model.mapping is .Some(held) { h.drag_map(held); return }
+    if h.selecting is .Some(pane) { if h.model.paper(pane) is .Some(i) { h.point_editor(i, .Extend, now) }; return }
+    if h.grabbed is .Some(pane) { h.to_console(pane, ev, now); return }
+    h.to_scene(ev)
+    if h.scene_pressed || h.model.is_modal() { return }
+    if h.model.solved.pane_at(x, y) is .Some(p) { if y >= h.model.body(p.rect).y { h.to_console(p.pane, ev, now) } }
+}
+
+fn Host.on_up(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    if is_left(ev) { h.model.blood.release() }
+    if h.model.mapping is .Some(_) { h.model.mapping = .None; h.model.dirty = true; return }
+    if h.selecting is .Some(_) { h.selecting = .None; return }
+    let target = h.model.drop_spot()
+    let drag = std.mem.replace(mut h.model.drag, .None)
+    if drag != .None {
+        if drag is .Pane { pane, .. } {
+            if target is .Some(spot) { h.model.desk.settle(pane, spot) }
+        }
+        h.arrange(now)
+        return
+    }
+    if std.mem.replace(mut h.grabbed, .None) is .Some(pane) { h.to_console(pane, ev, now); return }
+    if h.scene_pressed && is_left(ev) { h.scene_pressed = false; h.to_scene(ev) }
+}
+
+fn Host.on_scroll(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    if h.model.is_modal() { return }
+    let .Some(p) = h.model.solved.pane_at(h.model.pointer_x, h.model.pointer_y) else { h.to_scene(ev); return }
+    if h.model.paper(p.pane) is .Some(i) { h.scroll_paper(i, -points(ev.b)); return }
+    h.to_console(p.pane, ev, now)
+}
+
+fn Host.scroll_paper(mut h: Host, i: u64, by: f32) {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return }
+    let b = h.model.body(r)
+    let on_draft = h.model.papers[i].draft is .Some(_) && h.model.pointer_x - b.x < h.model.papers[i].halves(b.w).preview_left()
+    if on_draft { h.scroll_draft(i, b, by) } else { h.model.papers[i].move_to(h.model.papers[i].scroll + by, b.h) }
+    h.model.dirty = true
+}
+
+fn Host.paper_key(mut h: Host, i: u64, code: i32) {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return }
+    let page = h.model.body(r).h * 0.9
+    let by = match code {
+        ui.engine.HOST_KEY_UP => -LINE_PT
+        ui.engine.HOST_KEY_DOWN => LINE_PT
+        ui.engine.HOST_KEY_PAGE_UP => -page
+        ui.engine.HOST_KEY_PAGE_DOWN | ui.engine.HOST_KEY_SPACE => page
+        ui.engine.HOST_KEY_HOME => -h.model.papers[i].page.height
+        ui.engine.HOST_KEY_END => h.model.papers[i].page.height
+        _ => 0.0
+    }
+    if by != 0.0 { h.scroll_paper(i, by) }
+}
+
+fn Host.on_key(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) { h.to_scene(ev); return }
+    if h.model.settings {
+        let closes = ev.kind == ui.engine.EV_KEY && (ev.a == ui.engine.HOST_KEY_ESCAPE || ev.a == ',')
+        if closes { h.model.inbox.push(.Do(.ToggleSettings)) }
+        return
+    }
+    let mods = ui.terminal.mods_from_host_for(ev.mods, .Other)
+    // the editor goes first: word selection uses the same keys as moving between panes.
+    if h.model.desk.focus() is .Some(pane) {
+        if h.model.paper(pane) is .Some(i) {
+            if h.model.papers[i].draft is .Some(_) {
+                if ev.kind == ui.engine.EV_KEY { if h.editor_key(i, ev.a, mods, now) { return } } else { h.editor_text(i, ev, now); return }
+            }
+        }
+    }
+    if ev.kind == ui.engine.EV_KEY { if shortcut(ev.a, mods) is .Some(msg) { h.model.inbox.push(.Do(msg)); return } }
+    let .Some(pane) = h.model.desk.focus() else { return }
+    if h.model.paper(pane) is .Some(i) { if ev.kind == ui.engine.EV_KEY { h.paper_key(i, ev.a) }; return }
+    let .Some(s) = h.model.screen(pane) else { return }
+    if ev.kind == ui.engine.EV_KEY && mods.ctrl && !mods.shift && !mods.alt {
+        let copies = (ev.a is 'c' | 'C') && h.model.screens[s].pane.selection is .Some(_)
+        if copies || ev.a is 'v' | 'V' {
+            if !copies { h.model.screens[s].pane.selection = .None }
+            h.copy_or_paste(s, now)
+            return
+        }
+    }
+    h.to_console(pane, ev, now)
+}
+
+fn Host.on_event(mut h: Host, ev: ui.engine.HostEvent, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    if ev.kind is ui.engine.EV_MOVE | ui.engine.EV_DOWN | ui.engine.EV_UP {
+        h.model.pointer_x = points(ev.a)
+        h.model.pointer_y = points(ev.b)
+    }
+    if ev.kind is ui.engine.EV_MOVE | ui.engine.EV_DOWN | ui.engine.EV_MODS { h.set_shift(ui.terminal.mods_from_host_for(ev.mods, .Other).shift) }
+    match ev.kind {
+        ui.engine.EV_QUIT => { if h.may_discard(.Window, [p.id for p in h.model.papers], now) { h.open = false } }
+        ui.engine.EV_RESIZE => {
+            if ev.a <= 0 || ev.b <= 0 { return }
+            h.model.width = points(ev.a)
+            h.model.height = points(ev.b)
+            h.to_scene(ev)
+            if scale_of(h.window) != h.model.type.metrics.scale_factor { h.apply_type(now) } else { h.arrange(now) }
+        }
+        ui.engine.EV_FOCUS => { h.model.focused = true; h.arrange(now) }
+        ui.engine.EV_BLUR => {
+            h.model.focused = false
+            h.model.shift = false
+            h.model.drag = .None
+            h.grabbed = .None
+            h.selecting = .None
+            h.model.mapping = .None
+            h.scene_pressed = false
+            h.model.blood.release()
+            h.tracker = ui.terminal.InputTracker.new()
+            h.to_scene(ev)
+            h.arrange(now)
+        }
+        ui.engine.EV_DOWN => h.on_down(ev, now)
+        ui.engine.EV_MOVE => h.on_move(ev, now)
+        ui.engine.EV_UP => h.on_up(ev, now)
+        ui.engine.EV_SCROLL => h.on_scroll(ev, now)
+        ui.engine.EV_KEY | ui.engine.EV_KEY_UP | ui.engine.EV_TEXT | ui.engine.EV_MODS | ui.engine.EV_PREEDIT | ui.engine.EV_COMMIT => {
+            h.busy_until = now + BUSY_NS
+            h.on_key(ev, now)
+        }
+        _ => {}
+    }
+}

@@ -1,0 +1,218 @@
+namespace orquestator.app
+
+const FACE_BOLD_MONO: u8 = 16
+const FACE_ITALIC_MONO: u8 = 17
+const FACE_ITALIC_TEXT: u8 = 18
+
+const DEFAULT_SIZE: f32 = 13.0
+const MIN_SIZE: f32 = 8.0
+const MAX_SIZE: f32 = 28.0
+const NOTICE_NS: u64 = 4000000000
+const EVENTS: u64 = 64
+
+/// The window, the running programs and what the window shows.
+struct Host {
+    key: u64
+    window: ui.Window
+    scene: ui.Scene<Input>
+    model: Model
+    sessions: Vec<orquestator.console.Session>
+    tracker: ui.terminal.InputTracker
+    events: buf<ui.engine.HostEvent>
+    received: std.bytes.Bytes
+    shell: str
+    /// The pane that took the mouse button, until it is released.
+    grabbed: Option<u64> = .None
+    scene_pressed: bool = false
+    last_press: u64 = 0
+    /// The last press was the second one in the same place.
+    double: bool = false
+    last_press_x: f32 = -100.0
+    last_press_y: f32 = -100.0
+    /// Consoles are polled fast right after there was input or output, and slowly otherwise.
+    busy_until: u64 = 0
+    /// A program is printing a lot: keep reading instead of sleeping between frames.
+    flooded: bool = false
+    blood_at: u64 = 0
+    checked_at: u64 = 0
+    shown_at: u64 = 0
+    buttons: Vec<f32> = []
+    ime: Option<ui.Rect> = .None
+    /// The settings changed here and the other windows don't know yet.
+    unsynced: bool = false
+    /// Drawn without a real window, for tests.
+    offscreen: bool = false
+    /// The size it had before snapping it to an edge of the screen, in pixels.
+    unsnapped: Option<(i32, i32)> = .None
+    /// What the user was just warned would be lost, and until when repeating it means yes.
+    discarding: Leaving = .Nothing
+    discard_until: u64 = 0
+    /// The document whose text is being selected with the mouse.
+    selecting: Option<u64> = .None
+    /// Since when the pointer rests on a divider, or zero.
+    hint_since: u64 = 0
+    open: bool = true
+}
+
+fn bind_fonts(mut w: ui.Window) needs { ui.WindowHost } {
+    for name in ["Cascadia Mono", "Consolas"] { if w.font(FACE_BOLD_MONO, name, 3) { break } }
+    for name in ["CascadiaMono-Italic", "Consolas-Italic"] { if w.font(FACE_ITALIC_MONO, name, 0) { break } }
+    let _ = w.font(FACE_ITALIC_TEXT, "SegoeUI-Italic", 0)
+}
+
+fn scale_of(w: ui.Window) -> f32 needs { ui.WindowHost } {
+    match w.window_display() { .Some(d) => if d.scale > 0.0 { d.scale } else { 1.0 }, .None => 1.0 }
+}
+
+/// Measures the font, so the grid matches what the window really draws.
+fn measure_type(w: ui.Window, size: f32) -> orquestator.console.Type needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let ten = w.measure_text("MMMMMMMMMM", size, ui.FACE_MONO, "")
+    let cell_w = if ten >= 20.0 { ten / 10.0 } else { base.cell_w * size / DEFAULT_SIZE }
+    let metrics = ui.terminal.CellMetrics { cell_w, scale_factor: scale_of(w), ..base }
+    if w.font_metrics(size, ui.FACE_MONO) is .Some(f) {
+        if f.valid() { metrics = ui.terminal.CellMetrics { cell_h: f.line_h() * 1.12, ascent: f.ascent, descent: f.descent, ..metrics } }
+    }
+    orquestator.console.Type { metrics, size, regular: ui.FACE_MONO, bold: FACE_BOLD_MONO, italic: FACE_ITALIC_MONO }
+}
+
+/// What a window needs to open.
+struct Opening { key: u64, title: str, w: f32, h: f32, shell: str, floating: bool, mode: ui.SurfaceMode }
+
+fn least(floating: bool) -> (f32, f32) { if floating { (320.0, 160.0) } else { (640.0, 360.0) } }
+
+/// It opens hidden, so that it is first seen in its place and with its contents.
+fn standard(floating: bool) -> ui.SurfaceMode {
+    let (w, h) = least(floating)
+    .Standard { start_hidden: true, unified_toolbar: true, min_w_pt: w, min_h_pt: h }
+}
+
+fn Host.open(o: Opening, move saved: orquestator.store.Saved) -> Host needs { ui.WindowHost } {
+    let (w, h) = (o.w, o.h)
+    let window = ui.Window.open(w, h, o.title, ui.tokens.Theme.Dark, o.mode)
+    bind_fonts(mut window)
+    let type = measure_type(window, std.f32.clamp(saved.font_size, MIN_SIZE, MAX_SIZE))
+    let blank = ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }
+    Host {
+        key: o.key
+        window: move window
+        scene: ui.Scene.open<Input>(1024, w, h)
+        model: Model {
+            words: orquestator.words.in_language(saved.language)
+            floating: o.floating
+            desk: orquestator.layout.Desk.new(), saved: move saved, type, width: w, height: h
+            solved: orquestator.layout.Solved { panes: [], dividers: [] }
+            blood: orquestator.fluid.Blood.new(), picture: orquestator.fluid.Picture.new()
+        }
+        sessions: [], tracker: ui.terminal.InputTracker.new()
+        events: std.buf.filled<ui.engine.HostEvent>(EVENTS, blank)
+        received: std.bytes.Bytes.new(), shell: o.shell.clone(), offscreen: o.mode is .Headless { .. }
+    }
+}
+
+/// The kind of surface another window like this one uses.
+fn Host.sibling_mode(h: Host) -> ui.SurfaceMode { if h.offscreen { .Headless {} } else { standard(true) } }
+
+/// The smallest it can get, in pixels.
+fn Host.least_size(h: Host) -> (i32, i32) {
+    let (w, hi) = least(h.model.floating)
+    let scale = h.model.type.metrics.scale_factor
+    ((w * scale).to_i32(), (hi * scale).to_i32())
+}
+
+fn Host.session(h: Host, id: u64) -> Option<u64> {
+    for i in 0..h.sessions.len() { if h.sessions[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Host.say(mut h: Host, text: str, now: u64) {
+    h.model.notice = text.clone()
+    h.model.notice_until = now + NOTICE_NS
+    h.model.dirty = true
+}
+
+/// Applies the layout: every visible pane takes its size and only the focused one has the keyboard.
+fn Host.arrange(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let area = h.model.stage()
+    h.model.solved = h.model.desk.tabs[h.model.desk.active].tree.solve(area, orquestator.theme.GAP)
+    let focus: Option<u64> = if h.model.focused { h.model.desk.focus() } else { .None }
+    let wishes: Vec<ui.terminal.PaneAction> = []
+    for i in 0..h.model.solved.panes.len() {
+        let p = h.model.solved.panes[i]
+        let body = h.model.body(p.rect)
+        if h.model.screen(p.pane) is .Some(s) { h.model.screens[s].fit(body.w, body.h, now, mut wishes) }
+        if h.model.paper(p.pane) is .Some(d) { h.model.papers[d].fit(h.window, h.model.type, body.w, body.h) }
+        h.grant(p.pane, mut wishes, now)
+    }
+    for i in 0..h.model.screens.len() {
+        let id = h.model.screens[i].id
+        let want = focus == .Some(id)
+        if h.model.screens[i].pane.focused != want { h.model.screens[i].pane.handle_input(.Focus(want), now, mut wishes) }
+        h.grant(id, mut wishes, now)
+    }
+    h.model.dirty = true
+}
+
+/// Carries out what a console asked for: send bytes to its program, copy, open a link…
+fn Host.grant(mut h: Host, id: u64, mut wishes: Vec<ui.terminal.PaneAction>, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    if wishes.is_empty() { return }
+    let asked = std.mem.replace(mut wishes, [])
+    for wish in move asked {
+        match move wish {
+            .SendBytes(bytes) => {
+                if h.session(id) is .Some(s) { if !h.sessions[s].write(bytes) { h.say(h.model.words.not_reading.clone(), now) } }
+            }
+            .ResizePty { size, pixels } => { if h.session(id) is .Some(s) { let _ = h.sessions[s].resize(size, pixels) } }
+            .CopyText(text) => { let _ = h.window.clipboard_write(text) }
+            .RequestPaste => {
+                if h.window.clipboard_read() is .Some(text) {
+                    if !text.is_empty() { h.tell(id, .Paste(text), now) }
+                }
+            }
+            .OpenLink(target) => h.follow(target, now)
+            .TitleChanged(title) => { if h.model.screen(id) is .Some(s) { h.model.screens[s].title = title; h.model.dirty = true } }
+            .CwdChanged(folder) => {
+                if h.model.screen(id) is .Some(s) { h.model.screens[s].folder = orquestator.store.tidy_path(folder); h.model.dirty = true }
+            }
+            .Bell | .OscExt(_) | .TmuxControl(_) => {}
+        }
+    }
+}
+
+fn Host.tell(mut h: Host, id: u64, input: ui.terminal.PaneInput, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let .Some(s) = h.model.screen(id) else { return }
+    let wishes: Vec<ui.terminal.PaneAction> = []
+    if h.model.screens[s].pane.has_pending_snapshot() { h.model.screens[s].pane.flush_snapshot() }
+    h.model.screens[s].pane.handle_input(input, now, mut wishes)
+    h.grant(id, mut wishes, now)
+}
+
+fn Host.follow(mut h: Host, target: ui.terminal.LinkTarget, now: u64) needs { orquestator.win.Desktop } {
+    let done = match target {
+        .Url(address) => orquestator.win.Desktop.browse(address)
+        .File { path, .. } => orquestator.win.Desktop.reveal(path.replace("/", "\\"))
+    }
+    if !done { h.say(h.model.words.link_failed.clone(), now) }
+}
+
+/// Puts the window in the language of the settings.
+fn Host.speak(mut h: Host) needs { std.sys.Fs } {
+    h.model.words = orquestator.words.in_language(h.model.saved.language)
+    for p in mut h.model.papers { p.speak(h.model.words) }
+    h.model.dirty = true
+}
+
+fn Host.refresh_documents(mut h: Host) needs { std.sys.Fs } {
+    let folder = h.model.focused_folder()
+    let found = if folder.is_empty() { Vec<str>.new() } else { orquestator.store.documents(folder) }
+    if found != h.model.documents { h.model.documents = move found; h.model.dirty = true }
+    h.model.documents_folder = move folder
+}
+
+/// Closes a pane and ends its program.
+fn Host.drop_pane(mut h: Host, pane: u64) needs { pty.PtySys, std.os.Libc } {
+    if h.session(pane) is .Some(i) { if h.sessions.try_remove(i) is .Some(s) { s.close() } }
+    if h.model.screen(pane) is .Some(i) { let _ = h.model.screens.try_remove(i) }
+    if h.model.paper(pane) is .Some(i) { let _ = h.model.papers.try_remove(i) }
+    if h.grabbed == .Some(pane) { h.grabbed = .None }
+}

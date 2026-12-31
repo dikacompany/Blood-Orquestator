@@ -1,0 +1,241 @@
+/// The solver of the liquid blood on blood-lang.org, ported from `site/app/ex_finale_ink.blood`
+/// of https://github.com/anomalyco/blood (MIT, Copyright (c) 2026 Anomaly). The full notice is in
+/// THIRD-PARTY-NOTICES.md. Only the names changed.
+namespace orquestator.fluid
+
+const SPRAY: u64 = 64
+
+/// The solver's own space, whatever the size of the window.
+pub const SPACE_W: f32 = 896.0
+pub const SPACE_H: f32 = 416.0
+
+@derive(Copy)
+struct Particle {
+    x: f32, y: f32, vx: f32, vy: f32,
+    pressure: f32, near: f32, ax: f32, ay: f32,
+    next: u32,
+}
+
+@derive(Copy)
+struct Hand { x: f32, y: f32, dx: f32, dy: f32, pull: f32 }
+
+@derive(Copy)
+struct Bead { x: f32, y: f32, start: u64, end: u64 }
+
+fn wave(a: f32) -> f32 {
+    let t = a * 0.15915494 + 0.5
+    let p = t - std.f32.floor(t) - 0.5
+    let y = p * (8.0f32 - 16.0 * std.f32.abs(p))
+    y * (0.775f32 + 0.225 * std.f32.abs(y))
+}
+
+fn bead(mut drops: [Particle], x: f32, y: f32, w: f32, h: f32, tilt: f32) {
+    for i in 0..drops.len() {
+        let angle = i.to_f32() * 2.3999632
+        let r = std.f32.sqrt((i.to_f32() + 0.5) / drops.len().to_f32())
+        let u = w * r * wave(angle)
+        let v = h * r * wave(angle + 1.570796)
+        drops[i] = Particle {
+            x: x + u, y: y + v + tilt * u, vx: v * 0.006, vy: -u * 0.005,
+            pressure: 0.0, near: 0.0, ax: 0.0, ay: 0.0, next: 0u32,
+        }
+    }
+}
+
+@overflow(wrap)
+fn satellite(j: u64, t: f32) -> Bead {
+    let k = j.to_f32()
+    let phase = k * 2.4 + t * (0.16f32 + 0.08 * wave(k * 7.92))
+    let x = 448.0f32 + (245.0f32 + 110.0 * wave(k * 4.05 + t * 0.51)) * wave(phase)
+    let y = 208.0f32 + (122.0f32 + 38.0 * wave(k * 1.33 + t * 0.72)) * wave(phase + 1.57)
+    Bead {
+        x, y,
+        start: SPRAY * j * j / 144u64,
+        end: SPRAY * (j + 1u64) * (j + 1u64) / 144u64,
+    }
+}
+
+fn orbit(mut drops: [Particle], time: f32) {
+    for j in 0..12u64 {
+        let b = satellite(j, time)
+        for i in b.start..b.end {
+            drops[i].ax += (b.x - drops[i].x) * 0.0038
+            drops[i].ay += (b.y - drops[i].y) * 0.0038
+        }
+    }
+}
+
+@overflow(wrap)
+fn pour(mut drops: [Particle]) {
+    let n = drops.len()
+    if n < 512u64 || n > 2048u64 { return }
+    for j in 0..12u64 {
+        let b = satellite(j, 0.0)
+        let r = std.f32.sqrt((b.end - b.start).to_f32()) * reach(n) * 0.25
+        bead(mut drops[b.start..b.end], b.x, b.y, r, r, 0.0)
+    }
+    bead(mut drops[SPRAY..n * 55u64 / 100u64], 431.0, 210.0, 107.0, 81.0, -0.33)
+    bead(mut drops[n * 55u64 / 100u64..n * 76u64 / 100u64], 570.0, 151.0, 59.0, 53.0, 0.14)
+    bead(mut drops[n * 76u64 / 100u64..n * 87u64 / 100u64], 296.0, 249.0, 48.0, 36.0, -0.11)
+    bead(mut drops[n * 87u64 / 100u64..n * 92u64 / 100u64], 217.0, 230.0, 28.0, 28.0, 0.0)
+    bead(mut drops[n * 92u64 / 100u64..n * 96u64 / 100u64], 679.0, 194.0, 25.0, 25.0, 0.4)
+    bead(mut drops[n * 96u64 / 100u64..n * 98u64 / 100u64], 534.0, 291.0, 18.0, 18.0, 0.0)
+    bead(mut drops[n * 98u64 / 100u64..n * 99u64 / 100u64], 329.0, 117.0, 12.0, 12.0, 0.0)
+    bead(mut drops[n * 99u64 / 100u64..], 188.0, 177.0, 12.0, 12.0, 0.0)
+    for i in (SPRAY + 1u64)..n {
+        let j = SPRAY + std.rand.splitmix_word(671u64, i) % (i - SPRAY + 1u64)
+        let p = drops[j]
+        drops[j] = drops[i]
+        drops[i] = p
+    }
+}
+
+fn cell(p: Particle, radius: f32) -> u64 {
+    81u64 + (p.x / radius).to_u64() + 80u64 * (p.y / radius).to_u64()
+}
+
+fn index_cells(mut drops: [Particle], mut heads: [u32], radius: f32) {
+    for i in 0..drops.len() {
+        let at = cell(drops[i], radius)
+        drops[i].next = heads[at]
+        heads[at] = i.to_u32() + 1u32
+    }
+}
+
+// Double density relaxation: negative pressure holds the surface together.
+fn pressure(mut drops: [Particle], heads: [u32], radius: f32) {
+    let r2 = radius * radius
+    for i in 0..drops.len() {
+        let p = drops[i]
+        let density = 0.0f32
+        let near = 0.0f32
+        let start = cell(p, radius) - 81u64
+        for row in 0..3u64 {
+            for col in 0..3u64 {
+                let slot = heads[start + 80u64 * row + col]
+                while slot != 0u32 {
+                    let other = drops[slot.to_u64() - 1u64]
+                    let dx = p.x - other.x
+                    let dy = p.y - other.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < r2 && d2 > 0.00001 {
+                        let d = std.f32.sqrt(d2)
+                        let q = 1.0f32 - d / radius
+                        density += q * q
+                        near += q * q * q
+                    }
+                    slot = other.next
+                }
+            }
+        }
+        drops[i].pressure = (density - 2.68) * 0.35
+        drops[i].near = near * 0.46
+    }
+}
+
+fn viscosity(mut drops: [Particle], heads: [u32], radius: f32) {
+    let r2 = radius * radius
+    for i in 0..drops.len() {
+        let p = drops[i]
+        let ax = 0.0f32
+        let ay = 0.0f32
+        let start = cell(p, radius) - 81u64
+        for row in 0..3u64 {
+            for col in 0..3u64 {
+                let slot = heads[start + 80u64 * row + col]
+                while slot != 0u32 {
+                    let other = drops[slot.to_u64() - 1u64]
+                    let dx = p.x - other.x
+                    let dy = p.y - other.y
+                    let d2 = dx * dx + dy * dy
+                    if d2 < r2 && d2 > 0.00001 {
+                        let d = std.f32.sqrt(d2)
+                        let q = 1.0f32 - d / radius
+                        let push = q * (p.pressure + other.pressure + q * (p.near + other.near)) / d
+                        let mix = 0.16f32 * q * q
+                        ax += (p.x - other.x) * push + (other.vx - p.vx) * mix
+                        ay += (p.y - other.y) * push + (other.vy - p.vy) * mix
+                    }
+                    slot = other.next
+                }
+            }
+        }
+        drops[i].ax = ax
+        drops[i].ay = ay
+    }
+}
+
+// Moving tides stretch the sheet, then turn it back on itself.
+fn drift(mut drops: [Particle], hand: Hand, t: f32, dt: f32) {
+    let width = 134.0f32 + 71.0 * wave(1.1f32 * t) + 55.0 * wave(t * 0.471)
+    let tilt = 61.0f32 * wave(t * 0.87 - 1.4)
+    let center = 448.0f32 + 48.0 * wave(0.53f32 * t)
+    let spin = wave(t * 1.27)
+    for p in mut drops {
+        let x = p.x - center
+        let y = p.y - 208.0
+        let side = x / std.f32.sqrt(x * x + 1600.0)
+        let u = x - width * side
+        let v = y - tilt * side
+        let tide = wave(0.018f32 * y + t * 1.18 + x * 0.007)
+        let eddy = wave(0.027f32 * x - t * 1.63 + y * 0.011)
+        let dx = hand.x - p.x
+        let dy = hand.y - p.y
+        let d2 = dx * dx + dy * dy
+        let wake = std.f32.clamp(1.0f32 - d2 / 24500.0, 0.0, 1.0)
+        let pull = hand.pull * 0.007 / (1.0f32 + d2 / 34000.0)
+        let ax = p.ax - u * 0.00022 - v * 0.00032 * spin + dx * pull
+        let ay = p.ay - v * 0.00036 + u * 0.00026 * spin + dy * pull
+        ax += 0.037 * tide - 0.013 * eddy
+        ay += 0.041 * eddy - 0.014 * tide
+        ax -= x * x * x * 0.0000000018
+        ay -= y * y * y * 0.000000021
+        ax += (std.f32.clamp(p.x, 87.0, 809.0) - p.x) * 0.022
+        ay += (std.f32.clamp(p.y, 68.0, 348.0) - p.y) * 0.025
+        let flick = wake * wake * 0.085
+        let vx = p.vx + (ax - p.vx * 0.023) * dt + hand.dx * flick
+        let vy = p.vy + (ay - p.vy * 0.023) * dt + hand.dy * flick
+        let scale = 1.0f32 / std.f32.sqrt(1.0f32 + (vx * vx + vy * vy) * 0.006 * dt)
+        p.vx = vx * scale
+        p.vy = vy * scale
+        p.x = std.f32.clamp(p.x + p.vx * dt, 30.0, 866.0)
+        p.y = std.f32.clamp(p.y + p.vy * dt, 30.0, 386.0)
+    }
+}
+
+fn reach(count: u64) -> f32 {
+    std.f32.sqrt(270000.0f32 / count.to_f32())
+}
+
+fn finite(x: f32) -> bool { x - x == 0.0 }
+
+fn frame_step(dt: f32) -> bool { dt >= 0.0 && dt <= 1.0 }
+
+fn share_momentum(mut drops: [Particle], radius: f32) {
+    let grid: [u32; 3200] = [0u32; 3200]
+    index_cells(mut drops, mut grid, radius)
+    pressure(mut drops, grid, radius)
+    viscosity(mut drops, grid, radius)
+}
+
+fn step_drops(mut drops: [Particle], hand: Hand, time: f32, dt: f32) {
+    let radius = reach(drops.len())
+    let n = SPRAY
+    share_momentum(mut drops[..n], radius)
+    share_momentum(mut drops[n..], radius)
+    orbit(mut drops[..n], time)
+    drift(mut drops, hand, time, dt)
+}
+
+fn splash(mut drops: [Particle], x: f32, y: f32, force: f32) {
+    if !finite(x) || !finite(y) || !finite(force) { return }
+    for p in mut drops {
+        let dx = p.x - x
+        let dy = p.y - y
+        let d2 = dx * dx + dy * dy
+        let near = std.f32.clamp(1.0f32 - d2 / 22500.0, 0.0, 1.0)
+        let push = force * near * near / std.f32.sqrt(d2 + 120.0)
+        p.vx += dx * push
+        p.vy += dy * push
+    }
+}

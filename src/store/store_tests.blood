@@ -1,0 +1,93 @@
+namespace orquestator.store
+
+test "a folder is saved once, whatever way it is written" {
+    let s = Saved {}
+    assert s.add("C:\\work\\game\\", "")
+    assert !s.add("c:/WORK/game", "")
+    assert !s.add("  ", "")
+    assert s.folders.len() == 1
+    assert s.folders[0].name == "game"
+    assert s.add("C:\\", "")
+    assert s.folders[1].path == "C:\\"
+    s.forget(0)
+    s.forget(9)
+    assert s.folders.len() == 1
+}
+
+test "settings come back as they were saved" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Settings.AppData } {
+        std.sys.Env.TestControl.set("APPDATA", "/data")
+        assert Settings.load()? == Saved {}
+        let s = Saved { blood: false }
+        s.add("C:\\work", "")
+        Settings.save(s)?
+        assert Settings.load()? == s
+    }
+}
+
+test "a damaged file is reported and can be set aside" {
+    provide { std.sys.MemFs, std.sys.Env.Test, Settings.AppData } {
+        std.sys.Env.TestControl.set("APPDATA", "/data")
+        Settings.save(Saved {})?
+        let path = std.path.join(std.path.join("/data", APP_FOLDER), FILE)
+        std.sys.write_text(path, "{ broken")?
+        let seen = try Settings.load()
+        assert seen is .Err(.Damaged)
+        Settings.set_aside()?
+        assert Settings.load()? == Saved {}
+        assert std.sys.Fs.read_text("${path}.bad")? == "{ broken"
+    }
+}
+
+test "an older file without new fields still loads" {
+    assert std.json.decode<Saved>("{\"folders\":[]}")? == Saved {}
+}
+
+test "only Markdown files are listed, by name" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/sub.md")?
+        std.sys.write_text("/p/b.md", "b")?
+        std.sys.write_text("/p/A.MD", "a")?
+        std.sys.write_text("/p/c.txt", "c")?
+        assert documents("/p") == ["A.MD", "b.md"]
+        assert documents("/nope").is_empty()
+        assert read_document("/p/b.md") == .Some("b")
+        assert stamp("/p/b.md") is .Some(_)
+        assert stamp("/p/zz.md") is .None
+        assert is_folder("/p")
+        assert !is_folder("/p/b.md")
+    }
+}
+
+test "a saved folder keeps the name the user gives it" {
+    let s = Saved {}
+    s.add("C:\\work\\api", "servidor")
+    assert s.folders[0].custom_name() == "servidor"
+    assert s.rename("c:\\work\\api\\", "backend")
+    assert s.folders[0].name == "backend"
+    assert !s.rename("c:\\work\\api", "backend")
+    assert s.rename("C:\\work\\api", "")
+    assert s.folders[0].custom_name() == ""
+    assert !s.rename("C:\\other", "x")
+}
+
+test "only UTF-8 documents can be edited, and they save exactly" {
+    provide { std.sys.MemFs } {
+        let bad: Vec<u8> = [104, 255, 10]
+        std.sys.Fs.write("/bad.md", bad)?
+        assert read_exact("/bad.md") is .None
+        assert read_document("/bad.md") is .Some(_)
+        assert write_document("/new.md", "a\r\nñ")
+        assert read_exact("/new.md") == .Some("a\r\nñ")
+        assert write_document("/new.md", "")
+        assert read_exact("/new.md") == .Some("")
+        assert !write_document("/nowhere/x.md", "a")
+    }
+}
+
+test "opacity stays readable whatever the file says" {
+    assert (Saved {}).solid() == 0.98
+    assert (Saved { opacity: 0.0 }).solid() == MIN_OPACITY
+    assert (Saved { opacity: 7.0 }).solid() == 1.0
+    assert (Saved { opacity: 0.8 }).solid() == 0.8
+}

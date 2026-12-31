@@ -1,0 +1,39 @@
+namespace orquestator.console
+
+/// The fonts and cell size every console of a window shares.
+@derive(Copy)
+pub struct Type {
+    pub metrics: ui.terminal.CellMetrics
+    pub size: f32
+    pub regular: u8
+    pub bold: u8
+    pub italic: u8
+}
+
+/// What a console shows: its text, its scroll position and its selection.
+/// `name` is the one the user gave it, or empty.
+pub struct Screen { pub id: u64, pub folder: str, pub name: str, pub title: str, pub pane: ui.terminal.PaneState }
+
+pub fn Screen.new(id: u64, folder: str, size: vt.GridSize, type: Type) -> Screen {
+    let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+    pane.set_custom_theme(palette(), .Dark)
+    // the blood is drawn behind, so the console paints no background of its own.
+    pane.bg_alpha = 0.0
+    let s = Screen { id, folder: folder.clone(), name: "", title: "", pane: move pane }
+    s.set_type(type)
+    s
+}
+
+pub fn Screen.set_type(mut s: Screen, type: Type) {
+    s.pane.mono_face = type.regular
+    s.pane.bold_face = type.bold
+    s.pane.italic_face = type.italic
+    s.pane.set_metrics(type.metrics, type.size)
+}
+
+pub fn Screen.fit(mut s: Screen, w: f32, h: f32, now: u64, mut wishes: Vec<ui.terminal.PaneAction>) {
+    s.pane.handle_input(.Resize { width_pt: w, height_pt: h }, now, mut wishes)
+}
+
+/// True while the program handles the mouse itself.
+pub fn Screen.owns_mouse(s: Screen) -> bool { !(s.pane.term.modes().mouse_tracking is .None) }

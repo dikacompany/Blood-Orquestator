@@ -1,0 +1,78 @@
+namespace orquestator.app
+
+const CARD_W: f32 = 340.0
+const SLIDER_W: f32 = 210.0
+
+fn settings_card() -> ui.Id { ui.key("root").child("settings_place").child("settings_card") }
+
+/// One line: what it is on the left and its control on the right.
+fn setting(mut v: ui.View<Input>, key: str, title: str, control: |mut ui.View<Input>| -> ()) {
+    v.row(key, ui.Box { h: .Fixed { pt: 34.0 }, align: .Center }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+        control(mut v)
+    }
+}
+
+fn switch_box(mut v: ui.View<Input>, on: bool, msg: Msg, label: str) {
+    v.stack("switch", ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 18.0 } }) { mut v =>
+        v.on_click(.Do(msg))
+        v.describe_click_label(label)
+        let back = orquestator.theme.color(if on { orquestator.theme.RED } else { orquestator.theme.RULE })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 34.0, 18.0), fill: back, radius: 9.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(if on { 18.0 } else { 2.0 }, 2.0, 14.0, 14.0), fill: orquestator.theme.color(orquestator.theme.INK), radius: 7.0 })
+    }
+}
+
+fn opacity_slider(m: Model, mut v: ui.View<Input>) {
+    let low = orquestator.store.MIN_OPACITY
+    let share = (m.saved.solid() - low) / (1.0f32 - low)
+    v.row("opacity_row", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 14.0 }) { mut v =>
+        v.stack("slider", ui.Box { w: .Fixed { pt: SLIDER_W }, h: .Fixed { pt: 22.0 } }) { mut v =>
+            v.on_drag { ev =>
+                match ev.kind {
+                    .Start | .Move => .Some(.Do(.SetOpacity(std.f32.round((low + ev.ratio_x() * (1.0f32 - low)) * 100.0) / 100.0)))
+                    .End | .Cancel => .Some(.Do(.KeepOpacity))
+                }
+            }
+            v.describe_label(m.words.opacity)
+            let knob = share * (SLIDER_W - 14.0)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 9.0, SLIDER_W, 4.0), fill: orquestator.theme.color(orquestator.theme.RULE), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 9.0, knob + 7.0, 4.0), fill: orquestator.theme.color(orquestator.theme.RED), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(knob, 4.0, 14.0, 14.0), fill: orquestator.theme.color(orquestator.theme.INK), radius: 7.0 })
+        }
+        let percent = std.f32.round(m.saved.solid() * 100.0).to_u64()
+        v.text("percent", "$percent%", styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+    }
+}
+
+/// Opens above the gear. Pressing anywhere else closes it.
+fn draw_settings(m: Model, mut v: ui.View<Input>) {
+    let place = styled(mut v, ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x000000, 0.25)) })
+    let at_bottom = m.saved.sidebar
+    let pad = ui.Insets { left: 12.0, top: orquestator.theme.TITLE_H + 6.0, right: 0.0, bottom: 44.0 }
+    v.col("settings_place", ui.Box { h: .Fill, justify: if at_bottom { .End } else { .Start }, pad, style: place }) { mut v =>
+        let card = styled(mut v, ui.Style { pad: ui.Insets.xy(18.0, 14.0), border: .Some(orquestator.theme.color(orquestator.theme.RED)), border_w: 1.0, overlay: true, ..orquestator.theme.fill(orquestator.theme.SURFACE) })
+        v.col("settings_card", ui.Box { w: .Fixed { pt: CARD_W }, gap: 4.0, style: card }) { mut v =>
+            v.row("head", ui.Box { h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
+                v.text_box("title", m.words.settings, .Fill, .Hug, styled(mut v, orquestator.theme.caption()))
+                icon(mut v, "close", "×", m.words.close, .ToggleSettings)
+            }
+            setting(mut v, "language", m.words.language) { mut v =>
+                v.row("options", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+                    let all = orquestator.words.languages()
+                    for i in 0..all.len() {
+                        let chosen = all[i].code == m.words.code
+                        let style = orquestator.theme.button(if chosen { orquestator.theme.RED } else { orquestator.theme.RAISED }, orquestator.theme.INK)
+                        v.button_styled(all[i].code, all[i].language_name, styled(mut v, style), .Do(.PickLanguage(i)))
+                    }
+                }
+            }
+            setting(mut v, "blood", m.words.blood) { mut v => switch_box(mut v, m.saved.blood, .ToggleBlood, m.words.blood) }
+            setting(mut v, "live", m.words.live_move) { mut v => switch_box(mut v, m.saved.live_move, .ToggleLiveMove, m.words.live_move) }
+            let note = ui.Style { text_trim: .None, ..orquestator.theme.text(orquestator.theme.INK_MUTED, 10.5) }
+            v.text_box("live_note", m.words.live_move_note, .Fill, .Hug, styled(mut v, note))
+            setting(mut v, "opacity", m.words.opacity) { mut _v => () }
+            opacity_slider(m, mut v)
+        }
+    }
+}

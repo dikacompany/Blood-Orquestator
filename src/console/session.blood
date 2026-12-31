@@ -1,0 +1,66 @@
+namespace orquestator.console
+
+/// What one read may take, so a program that prints nonstop can't freeze the window.
+const READ_CAP: u64 = 262144
+
+/// Set by the agent or terminal that launched us; a new console must not think it runs inside one.
+const LAUNCHER_ENV: [str; 5] = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "AI_AGENT", "NO_COLOR"]
+
+/// Makes `cmd` announce its folder with every prompt, so the console knows where it is after a `cd`.
+const PROMPT: str = "$$e]9;9;$$P$$e\\$$P$$G"
+
+@derive(Copy, Eq, Show)
+pub enum Life { Running, Ended { code: Option<u32> } }
+
+/// A running shell. Ends with `close`, never by itself.
+pub struct Session { pub id: u64, pub life: Life, priv local: ui.terminal.LocalSession }
+
+/// The shell Windows is set to use, which is `cmd.exe` unless someone changed it.
+pub fn default_shell() -> str needs { std.sys.Env } {
+    std.sys.Env.var("COMSPEC") ?? "C:\\Windows\\System32\\cmd.exe"
+}
+
+/// Starts `shell` in `folder`.
+pub fn Session.start(id: u64, shell: str, folder: str, size: vt.GridSize) -> Session
+    needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError }
+{
+    let unset: Vec<str> = [name.clone() for name in LAUNCHER_ENV]
+    let local = ui.terminal.LocalSession.spawn_with_env(shell, [], folder, size, [("PROMPT", PROMPT)], .None, move unset)?
+    Session { id, life: .Running, local: move local }
+}
+
+/// Adds what the program printed to `out`. Once it has ended and everything was read, updates `life`.
+pub fn Session.read(mut s: Session, mut out: std.bytes.Bytes) needs { pty.PtySys, std.os.Libc } {
+    if !(s.life is .Running) { return }
+    try { let _ = s.local.flush_tx()? } catch { std.sys.IoError { .. } => s.local.clear_tx() }
+    let start = out.len()
+    while out.len() - start < READ_CAP {
+        let got = s.local.poll_read(mut out) catch { std.sys.IoError { .. } => ui.terminal.PollRead.Eof }
+        match got {
+            .Ready(_) => {}
+            .Pending => return
+            .Eof => {
+                if s.local.try_wait() is .Some(status) { s.life = .Ended { code: status.code() } }
+                return
+            }
+        }
+    }
+}
+
+/// False when the program isn't reading and 4 MB are already waiting for it.
+pub fn Session.write(mut s: Session, bytes: [u8]) -> bool needs { pty.PtySys, std.os.Libc } {
+    if !(s.life is .Running) { return true }
+    try { let _ = s.local.send(bytes)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// False when the program is already ending; the next read finds out.
+pub fn Session.resize(s: Session, size: vt.GridSize, pixels: Option<vt.PixelSize>) -> bool needs { pty.PtySys } {
+    if !(s.life is .Running) { return false }
+    try { s.local.resize(size, pixels)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Ends the program and everything it started.
+pub fn Session.close(move s: Session) needs { pty.PtySys, std.os.Libc } {
+    let Session { local, .. } = move s
+    let _ = local.kill_and_close()
+}

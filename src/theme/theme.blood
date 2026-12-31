@@ -1,0 +1,49 @@
+namespace orquestator.theme
+
+pub const GROUND: u32 = 0x0A0A0A
+pub const SURFACE: u32 = 0x131112
+pub const RAISED: u32 = 0x1C1819
+pub const RULE: u32 = 0x2A2123
+pub const INK: u32 = 0xF2F2F2
+pub const INK_MUTED: u32 = 0x9A8C8E
+pub const RED: u32 = 0xDC1F3A
+pub const RED_BRIGHT: u32 = 0xFF4057
+pub const RED_DEEP: u32 = 0x3A0D15
+
+/// The blood behind the text, from the dark side to the lit one. All stay dim enough to read over.
+pub const BLOOD: [u32; 4] = [0x2E0A11, 0x480E19, 0x641322, 0x841A2E]
+
+pub const TITLE_H: f32 = 40.0
+pub const HEADER_H: f32 = 26.0
+pub const SIDEBAR_W: f32 = 232.0
+pub const GAP: f32 = 2.0
+/// Windows draws its own minimize, maximize and close buttons in this corner.
+pub const CAPTION_W: f32 = 138.0
+
+const CORNER: f32 = 2.0
+
+pub fn color(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// A background that lets through what is behind the window.
+pub fn glass(rgb: u32, opacity: f32) -> ui.Style { ui.Style { bg: .Some(ui.Color.from_rgb(rgb, opacity)) } }
+
+pub fn fill(rgb: u32) -> ui.Style { ui.Style { bg: .Some(color(rgb)) } }
+
+pub fn text(rgb: u32, size: f32) -> ui.Style {
+    ui.Style { color: .Some(color(rgb)), font: ui.Font.sized(size, ui.FACE_MONO), text_trim: .Cap }
+}
+
+/// Section titles and names of things: small, spaced and in capitals.
+pub fn caption() -> ui.Style { text(INK_MUTED, 10.5) }
+
+pub fn button(rgb: u32, ink: u32) -> ui.Style {
+    ui.Style {
+        bg: .Some(color(rgb)), hover_bg: .Some(color(if rgb == RED { RED_BRIGHT } else { RED_DEEP }))
+        pad: ui.Insets.xy(12.0, 6.0), radius: CORNER, ..text(ink, 12.0)
+    }
+}
+
+/// A clickable row or icon without a background of its own.
+pub fn quiet() -> ui.Style {
+    ui.Style { hover_bg: .Some(color(RED_DEEP)), radius: CORNER }
+}

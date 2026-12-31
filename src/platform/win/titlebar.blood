@@ -1,0 +1,24 @@
+namespace orquestator.win
+
+@derive(Copy)
+@repr(transparent)
+struct WindowHandle { priv raw: u64 }
+
+pub extern service Native {
+    fn window_of(host: u64) -> Option<WindowHandle> = "blood_win_hwnd_for_host"
+    fn set_titlebar(window: Option<WindowHandle>, height: f32, flags: u32, @ptr rects: Option<[f32]>, count: u32) -> u32 = "blood_win_set_titlebar"
+}
+
+pub service TitleBar {
+    /// The top `height` points move the window, except for `buttons`: x, y, width and height of each.
+    fn shape(host: u64, height: f32, buttons: [f32]) -> bool
+}
+
+pub layer TitleBar.Windows: TitleBar needs { Native } {
+    fn shape(host: u64, height: f32, buttons: [f32]) -> bool {
+        let window = Native.window_of(host)
+        if window is .None { return false }
+        let count = (buttons.len() / 4).to_u32()
+        Native.set_titlebar(window, height, 0, if count > 0 { .Some(buttons) } else { .None }, count) == 1
+    }
+}

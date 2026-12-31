@@ -1,0 +1,39 @@
+namespace orquestator.win
+
+const MAX_PATH_BYTES: u64 = 98304
+
+pub extern service ShellNative {
+    fn pick(folders: i32, title: [u8], from: [u8], mut out: [u8]) -> u64 = "orquestator_pick"
+    fn browse(address: [u8]) -> i32 = "orquestator_browse"
+    fn reveal(path: [u8]) -> i32 = "orquestator_reveal"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Pick { Folder, Markdown }
+
+/// What the app asks of the system outside its window.
+pub service Desktop {
+    /// The chosen path, or `.None` when the user cancels.
+    fn pick(what: Pick, title: str, from: str) -> Option<str>
+    /// Opens a web or mail address in its program. False for any other kind of address.
+    fn browse(address: str) -> bool
+    /// Shows a file in the Explorer without opening it.
+    fn reveal(path: str) -> bool
+}
+
+/// Anything else could run a program, and addresses come from documents and from console output.
+pub fn is_web_address(address: str) -> bool {
+    let low = std.text.ascii_lower_str(address)
+    for scheme in ["https://", "http://", "mailto:"] { if low.starts_with(scheme) { return true } }
+    false
+}
+
+pub layer Desktop.Windows: Desktop needs { ShellNative } {
+    fn pick(what: Pick, title: str, from: str) -> Option<str> {
+        let out = Vec.filled<u8>(MAX_PATH_BYTES, 0)
+        let len = ShellNative.pick(if what == .Folder { 1 } else { 0 }, title, from, mut out.slice_mut(0, MAX_PATH_BYTES))
+        if len == 0 || len > MAX_PATH_BYTES { .None } else { .Some(std.text.from_utf8_lossy(out.view_of()[0..len])) }
+    }
+    fn browse(address: str) -> bool { is_web_address(address) && ShellNative.browse(address) != 0 }
+    fn reveal(path: str) -> bool { ShellNative.reveal(path) != 0 }
+}

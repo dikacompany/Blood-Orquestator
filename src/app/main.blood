@@ -1,0 +1,80 @@
+/// `blood-orquestator [folder | file.md]...` opens each one side by side. `--shot FILE SECONDS`
+/// saves a picture of the window after that time and exits.
+namespace orquestator.app
+
+const WINDOW_W: f32 = 1280.0
+const WINDOW_H: f32 = 780.0
+const SECOND_NS: u64 = 1000000000
+
+struct Options { paths: Vec<str> = [], shot: Option<str> = .None, after_ns: u64 = 0 }
+
+fn parse(args: Vec<str>) -> Options {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--shot" && i + 2 < args.len() {
+            o.shot = .Some(args[i + 1].clone())
+            o.after_ns = (std.num.parse_u64(args[i + 2]) ?? 1) * SECOND_NS
+            i += 3
+        } else { o.paths.push(args[i].clone()); i += 1 }
+    }
+    o
+}
+
+struct Loaded { saved: orquestator.store.Saved, trouble: str }
+
+/// The saved settings, and what to tell the user when they couldn't be read.
+fn load_settings() -> Loaded needs { orquestator.store.Settings } {
+    // the language is one of the settings, so problems with them are told in the default one.
+    let words = orquestator.words.in_language("")
+    try { Loaded { saved: orquestator.store.Settings.load()?, trouble: "" } } catch {
+        orquestator.store.StoreError.Damaged => {
+            let kept = try { orquestator.store.Settings.set_aside()?; true } catch { orquestator.store.StoreError.Damaged | orquestator.store.StoreError.Unavailable => false }
+            Loaded { saved: orquestator.store.Saved {}, trouble: if kept { words.settings_set_aside.clone() } else { words.settings_damaged.clone() } }
+        }
+        orquestator.store.StoreError.Unavailable => Loaded { saved: orquestator.store.Saved {}, trouble: words.settings_unreadable.clone() }
+    }
+}
+
+pub fn main() -> u8 {
+    provide {
+        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, pty.PtySys, std.os.Libc
+        std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio
+        orquestator.store.Settings.AppData, orquestator.win.Native, orquestator.win.TitleBar.Windows
+    } {
+        let options = parse(std.os.args())
+        let Loaded { saved, trouble } = load_settings()
+        let opening = Opening {
+            key: 1, title: "Blood-Orquestator", w: WINDOW_W, h: WINDOW_H, shell: orquestator.console.default_shell(), floating: false, mode: standard(false)
+        }
+        let host = Host.open(opening, move saved)
+        if !host.window.is_open() {
+            std.sys.Stdio.eprintln("couldn't open the window: Direct3D 12 is needed")
+            host.close()
+            return 2
+        }
+        let start = std.sys.Clock.now()
+        for path in options.paths {
+            let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
+            if (std.text.ascii_lower_str(full)).ends_with(".md") { host.open_document(full, start) } else { host.open_console(full, "", .None, start) }
+        }
+        host.refresh_documents()
+        if !trouble.is_empty() { host.say(trouble, start) }
+        host.show(start)
+        host.window.set_visible(true)
+        let fleet = Fleet { hosts: [move host] }
+        while !fleet.hosts.is_empty() {
+            fleet.turn()
+            if options.shot is .Some(file) { if std.sys.Clock.now() - start >= options.after_ns { fleet.photograph(file); break } }
+        }
+        fleet.close()
+        0
+    }
+}
+
+/// One picture for each window: `a.png`, `a.png.2.png`…
+fn Fleet.photograph(f: Fleet, file: str) needs { ui.WindowHost } {
+    if f.hosts.is_empty() { return }
+    let _ = f.hosts[0].window.screenshot(file)
+    for i in 1..f.hosts.len() { let _ = f.hosts[i].window.screenshot("$file.${i + 1}.png") }
+}

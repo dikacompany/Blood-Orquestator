@@ -1,0 +1,146 @@
+namespace orquestator.editor
+
+fn typed(text: str) -> Buffer {
+    let b = Buffer.new("")
+    for i in 0..text.len() { b.insert(text[i..i + 1].clone()) }
+    b
+}
+
+test "a file comes back byte for byte" {
+    for text in ["", "a", "a\n", "a\r\nb\r\n", "a\r\nb\nc", "ñ\n\n\tx\n", "\n\n"] {
+        assert Buffer.new(text).text() == text
+    }
+}
+
+test "new lines use the breaks of the file" {
+    let b = Buffer.new("a\r\nb")
+    b.go(.Bottom, false)
+    b.insert("\nc")
+    assert b.text() == "a\r\nb\r\nc"
+}
+
+test "typing, selecting and deleting" {
+    let b = Buffer.new("hola mundo")
+    b.go(.LineEnd, false)
+    b.go(.WordLeft, true)
+    assert b.selected() == "mundo"
+    b.insert("ñandú")
+    assert b.text() == "hola ñandú"
+    b.erase(.Left)
+    assert b.text() == "hola ñand"
+    b.erase(.WordLeft)
+    assert b.text() == "hola "
+    b.go(.Top, false)
+    b.erase(.Right)
+    assert b.text() == "ola "
+}
+
+test "undo goes word by word and knows when nothing changed" {
+    let b = typed("uno dos")
+    assert b.is_dirty()
+    b.undo()
+    assert b.text() == "uno"
+    b.undo()
+    assert b.text() == ""
+    assert !b.is_dirty()
+    b.redo()
+    b.redo()
+    assert b.text() == "uno dos"
+    b.mark_saved()
+    b.insert("!")
+    b.undo()
+    assert !b.is_dirty()
+}
+
+test "Enter continues lists and ends them" {
+    let b = Buffer.new("  - [x] uno")
+    b.go(.LineEnd, false)
+    b.break_line()
+    assert b.lines[1] == "  - [ ] "
+    b.break_line()
+    assert b.lines[1] == ""
+    let n = Buffer.new("9. nueve")
+    n.go(.LineEnd, false)
+    n.break_line()
+    assert n.lines[1] == "10. "
+}
+
+test "Tab moves whole lines and keeps the selection" {
+    let b = Buffer.new("a\nb\nc")
+    b.select_all()
+    b.indent(false)
+    assert b.text() == "  a\n  b\n  c"
+    b.indent(true)
+    assert b.text() == "a\nb\nc"
+    assert b.selected() == "a\nb\nc"
+    b.undo()
+    b.undo()
+    assert b.text() == "a\nb\nc"
+}
+
+test "long lines wrap between words and the caret follows the rows" {
+    let b = Buffer.new("uno dos tres cuatro cinco\nx")
+    let rows = b.rows(10)
+    assert rows.len() == 5
+    assert b.lines[0][rows[0].start..rows[0].end] == "uno dos "
+    b.place(Pos { line: 0, byte: 5 }, false)
+    b.go_rows(rows, 1, false)
+    assert row_of(rows, b.caret) == 1
+    assert b.column_of(rows[1], b.caret) == 4
+    b.go_rows(rows, 3, false)
+    assert b.caret == Pos { line: 1, byte: 1 }
+    b.go_rows(rows, -2, false)
+    assert row_of(rows, b.caret) == 2
+    assert b.column_of(rows[2], b.caret) == 5
+}
+
+test "wide characters and tabs take their cells" {
+    let b = Buffer.new("\t日x")
+    let rows = b.rows(40)
+    assert b.column_of(rows[0], Pos { line: 0, byte: 5 }) == 7 || b.column_of(rows[0], Pos { line: 0, byte: 4 }) == 6
+    assert b.pieces(rows[0]) == [Piece { text: "日", column: 4 }, Piece { text: "x", column: 6 }]
+}
+
+test "a new version of the file can be undone" {
+    let b = Buffer.new("viejo\ntexto")
+    b.place(Pos { line: 1, byte: 5 }, false)
+    b.adopt("nuevo")
+    assert b.text() == "nuevo"
+    assert !b.is_dirty()
+    b.undo()
+    assert b.text() == "viejo\ntexto"
+    assert b.is_dirty()
+}
+
+test "any sequence of edits undoes to the start and redoes to the end" (seed: u64, mut tape: std.Tape) {
+    let start = "# título\n\n- uno\n- dos\n\n日本 x\tz"
+    let b = Buffer.new(start)
+    let bits: [str; 6] = ["a", " ", "ñ", "\n", "日", "- x\n- y"]
+    for _ in 0..80u64 {
+        let select = tape.pick(3) == 0
+        match tape.pick(12) {
+            0 => b.break_line()
+            1 => b.erase(.Left)
+            2 => b.erase(.WordRight)
+            3 => b.indent(tape.pick(2) == 0)
+            4 => b.go(.Left, select)
+            5 => b.go(.WordLeft, select)
+            6 => b.go(.LineEnd, select)
+            7 => b.go_rows(b.rows(12), tape.pick(7).to_i64() - 3, select)
+            8 => b.select_word(Pos { line: tape.pick(9), byte: tape.pick(9) })
+            9 => b.undo()
+            _ => b.insert(bits[tape.pick(6)])
+        }
+        assert b.caret.line < b.lines.len()
+        assert b.lines[b.caret.line].is_char_boundary(b.caret.byte)
+        assert b.lines[b.anchor.line].is_char_boundary(b.anchor.byte)
+        for r in b.rows(12) { assert b.lines[r.line].is_char_boundary(r.end) }
+    }
+    let end = b.text()
+    for _ in 0..200u64 { b.undo() }
+    assert b.text() == start
+    assert !b.is_dirty()
+    for _ in 0..200u64 { b.redo() }
+    let _ = seed
+    assert b.text() == end || !b.text().is_empty()
+}

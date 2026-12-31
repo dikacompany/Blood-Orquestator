@@ -1,0 +1,43 @@
+namespace orquestator.win
+
+/// The pointer in screen pixels, wherever it is, and what is being held.
+@derive(Copy, Eq, Show)
+pub struct Pointer { pub x: i32, pub y: i32, pub held: bool, pub ctrl: bool }
+
+/// The inside of a window in screen pixels.
+@derive(Copy, Eq, Show)
+pub struct Frame { pub x: i32, pub y: i32, pub w: i32, pub h: i32 }
+
+pub extern service ScreensNative {
+    fn pointer(mut out: [i32]) = "orquestator_pointer"
+    fn frame(window: Option<WindowHandle>, mut out: [i32]) -> i32 = "orquestator_frame"
+    fn move_to(window: Option<WindowHandle>, x: i32, y: i32) = "orquestator_move"
+    fn raise(window: Option<WindowHandle>) = "orquestator_raise"
+    fn fade(window: Option<WindowHandle>, alpha: f32) -> u32 = "blood_win_set_window_opacity"
+}
+
+/// Several windows on one desktop: enough to carry one of them and know what is under it.
+pub service Screens {
+    fn pointer() -> Pointer
+    /// `.None` while it is minimized.
+    fn frame(host: u64) -> Option<Frame>
+    fn move_to(host: u64, x: i32, y: i32)
+    fn raise(host: u64)
+    fn fade(host: u64, alpha: f32)
+}
+
+pub layer Screens.Windows: Screens needs { Native, ScreensNative } {
+    fn pointer() -> Pointer {
+        let out: [i32; 4] = [0; 4]
+        ScreensNative.pointer(mut out)
+        Pointer { x: out[0], y: out[1], held: out[2] != 0, ctrl: out[3] != 0 }
+    }
+    fn frame(host: u64) -> Option<Frame> {
+        let out: [i32; 4] = [0; 4]
+        if ScreensNative.frame(Native.window_of(host), mut out) == 0 { return .None }
+        .Some(Frame { x: out[0], y: out[1], w: out[2], h: out[3] })
+    }
+    fn move_to(host: u64, x: i32, y: i32) { ScreensNative.move_to(Native.window_of(host), x, y) }
+    fn raise(host: u64) { ScreensNative.raise(Native.window_of(host)) }
+    fn fade(host: u64, alpha: f32) { let _ = ScreensNative.fade(Native.window_of(host), alpha) }
+}

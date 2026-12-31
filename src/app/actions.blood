@@ -1,0 +1,209 @@
+namespace orquestator.app
+
+/// Opens a console in `folder`; an empty one means the user's own folder. Without a spot it joins
+/// the mosaic. A folder saved with a name passes it on to the console.
+fn Host.open_console(mut h: Host, folder: str, name: str, spot: Option<orquestator.layout.Spot>, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env }
+{
+    let place = orquestator.store.tidy_path(if folder.is_empty() { std.sys.Env.var("USERPROFILE") ?? "C:\\" } else { folder })
+    if !orquestator.store.is_folder(place) { h.say("${h.model.words.no_such_folder}: $place", now); return }
+    let id = h.model.desk.add_pane(spot)
+    let size = h.first_size(id)
+    let session = orquestator.console.Session.start(id, h.shell, place, size) catch {
+        std.sys.IoError { .. } => {
+            h.model.desk.remove_pane(id)
+            h.say("${h.model.words.console_failed} $place", now)
+            return
+        }
+    }
+    h.sessions.push(move session)
+    let screen = orquestator.console.Screen.new(id, place, size, h.model.type)
+    screen.name = name.clone()
+    h.model.screens.push(move screen)
+    h.arrange(now)
+}
+
+/// The size it will have on screen, so the program doesn't start with one and jump to another.
+fn Host.first_size(h: Host, id: u64) -> vt.GridSize {
+    let solved = h.model.desk.tabs[h.model.desk.active].tree.solve(h.model.stage(), orquestator.theme.GAP)
+    match solved.rect_of(id) {
+        .Some(r) => { let b = h.model.body(r); h.model.type.metrics.grid_for(b.w, b.h) }
+        .None => vt.GridSize.new(24, 80)
+    }
+}
+
+fn Host.open_document(mut h: Host, path: str, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+    // a document already on screen comes to the front instead of opening twice.
+    for i in 0..h.model.papers.len() {
+        if h.model.papers[i].path == path && h.model.solved.rect_of(h.model.papers[i].id) is .Some(_) {
+            h.model.desk.set_focus(h.model.papers[i].id)
+            h.arrange(now)
+            return
+        }
+    }
+    let id = h.model.desk.add_pane(.None)
+    let .Some(paper) = Paper.open(id, path, h.model.words) else {
+        h.model.desk.remove_pane(id)
+        h.say("${h.model.words.read_failed} $path", now)
+        return
+    }
+    h.model.papers.push(move paper)
+    h.arrange(now)
+}
+
+fn Host.keep(mut h: Host, now: u64) needs { orquestator.store.Settings } {
+    orquestator.store.Settings.save(h.model.saved) catch { orquestator.store.StoreError.Damaged | orquestator.store.StoreError.Unavailable => h.say(h.model.words.settings_failed.clone(), now) }
+    h.unsynced = true
+    h.model.dirty = true
+}
+
+fn Host.save_folder(mut h: Host, pane: u64, now: u64) needs { orquestator.store.Settings } {
+    let folder = h.model.folder_of(pane)
+    if folder.is_empty() { return }
+    let name = match h.model.screen(pane) { .Some(i) => h.model.screens[i].name.clone(), .None => "" }
+    if h.model.saved.add(folder, name) { h.keep(now); h.say("${h.model.words.saved}: $folder", now) } else { h.say(h.model.words.already_saved.clone(), now) }
+}
+
+fn Host.set_size(mut h: Host, size: f32, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, orquestator.store.Settings }
+{
+    h.model.saved.font_size = std.f32.clamp(size, MIN_SIZE, MAX_SIZE)
+    h.apply_type(now)
+    h.keep(now)
+}
+
+/// Measures the font again: it changed size, or the window moved to a screen with another scale.
+fn Host.apply_type(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    h.model.type = measure_type(h.window, h.model.saved.font_size)
+    let type = h.model.type
+    for s in mut h.model.screens { s.set_type(type) }
+    h.arrange(now)
+}
+
+fn Host.start_rename(mut h: Host, pane: u64, now: u64) needs { ui.WindowHost } {
+    if h.model.screen(pane) is .None { return }
+    h.model.rename = .Some(Rename { pane, text: h.model.name_of(pane) })
+    h.model.dirty = true
+    h.show(now)
+    let field = rename_field(h.model, pane)
+    h.scene.input_with(mut h.model, .Focus { id: field }, draw, on)
+}
+
+/// An empty name goes back to the folder's. If the folder is saved, its entry changes too.
+fn Host.finish_rename(mut h: Host, now: u64) needs { orquestator.store.Settings, ui.WindowHost } {
+    let .Some(r) = std.mem.replace(mut h.model.rename, .None) else { return }
+    h.model.dirty = true
+    let .Some(s) = h.model.screen(r.pane) else { return }
+    let name = r.text.trim()
+    let folder = h.model.screens[s].folder.clone()
+    h.model.screens[s].name = if name == orquestator.store.folder_name(folder) { "" } else { name.clone() }
+    if h.model.floating { let _ = h.window.set_title(h.model.name_of(r.pane)) }
+    if h.model.saved.rename(folder, h.model.screens[s].name) { h.keep(now) }
+}
+
+fn Host.close_tab(mut h: Host, index: u64) needs { pty.PtySys, std.os.Libc } {
+    for pane in h.model.desk.close_tab(index) { h.drop_pane(pane) }
+}
+
+fn Host.carry_out(mut h: Host, msg: Msg, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+{
+    let here = h.model.focused_folder()
+    let alone = h.model.floating
+    // a window with a single console has no tabs, sidebar or mosaic.
+    let shared = msg is .NewTab | .SelectTab(_) | .CloseTab(_) | .NextTab | .PreviousTab | .NewConsoleBelow | .AskPath | .ToggleSidebar | .Tile | .ToggleSettings
+    if alone && shared { return }
+    match msg {
+        .NewTab => h.model.desk.open_tab()
+        .SelectTab(i) => h.model.desk.select(i)
+        .CloseTab(i) => { if i < h.model.desk.tabs.len() { if h.may_discard(.Tab(h.model.desk.tabs[i].id), h.model.desk.tabs[i].tree.panes(), now) { h.close_tab(i) } } }
+        .NextTab => h.model.desk.step(true)
+        .PreviousTab => h.model.desk.step(false)
+        .NewConsole => { if alone { h.model.errands.push(.Console { folder: here.clone() }) } else { h.open_console(here, "", .None, now) } }
+        .NewConsoleBelow => h.open_console(here, "", .Some(h.model.desk.spot_below()), now)
+        .ClosePane(pane) => { if !h.may_discard(.Pane(pane), [pane], now) { return }; h.model.desk.remove_pane(pane); h.drop_pane(pane) }
+        .CloseFocused => { if h.model.desk.focus() is .Some(pane) { if !h.may_discard(.Pane(pane), [pane], now) { return }; h.model.desk.remove_pane(pane); h.drop_pane(pane) } }
+        .NextPane => h.model.desk.cycle(true)
+        .PreviousPane => h.model.desk.cycle(false)
+        .AskPath => {
+            h.model.prompt = .Some(here)
+            h.show(now)
+            h.scene.input_with(mut h.model, .Focus { id: prompt_field() }, draw, on)
+        }
+        .SubmitPath => {
+            if std.mem.replace(mut h.model.prompt, .None) is .Some(path) { h.open_console(path, "", .None, now) }
+        }
+        .CancelPath => h.model.prompt = .None
+        .BrowseFolder => {
+            if orquestator.win.Desktop.pick(.Folder, h.model.words.pick_folder, here) is .Some(path) {
+                h.model.prompt = .None
+                h.open_console(path, "", .None, now)
+            }
+        }
+        .OpenFolder(i) => { if h.model.saved.folders.get_cloned(i) is .Some(f) { h.open_console(f.path, f.custom_name(), .None, now) } }
+        .OpenFolderInTab(i) => {
+            if h.model.saved.folders.get_cloned(i) is .Some(f) {
+                if h.model.desk.focus() is .Some(_) { h.model.desk.open_tab() }
+                h.open_console(f.path, f.custom_name(), .None, now)
+            }
+        }
+        .ForgetFolder(i) => { h.model.saved.forget(i); h.keep(now) }
+        .SaveFolder(pane) => h.save_folder(pane, now)
+        .SaveFocused => { if h.model.desk.focus() is .Some(pane) { h.save_folder(pane, now) } }
+        .BrowseDocument => {
+            if orquestator.win.Desktop.pick(.Markdown, h.model.words.pick_document, here) is .Some(path) {
+                if alone { h.model.errands.push(.Document { path }) } else { h.open_document(path, now) }
+            }
+        }
+        .OpenDocument(i) => {
+            if h.model.documents.get_cloned(i) is .Some(name) {
+                h.open_document(std.path.join_in(.Windows, h.model.documents_folder, name), now)
+            }
+        }
+        .ToggleEdit(pane) => h.toggle_edit(pane, now)
+        .EditFocused => { if h.model.desk.focus() is .Some(pane) { h.toggle_edit(pane, now) } }
+        .ToggleBlood => { h.model.saved.blood = !h.model.saved.blood; h.keep(now) }
+        .ToggleSidebar => { h.model.saved.sidebar = !h.model.saved.sidebar; h.keep(now) }
+        .Tile => h.model.desk.tile()
+        .ToggleSettings => { h.model.settings = !h.model.settings; h.model.hint = "" }
+        .PickLanguage(i) => {
+            if orquestator.words.languages().get_cloned(i) is .Some(w) {
+                h.model.saved.language = w.code
+                h.speak()
+                h.keep(now)
+            }
+        }
+        .ToggleLiveMove => { h.model.saved.live_move = !h.model.saved.live_move; h.keep(now) }
+        .SetOpacity(v) => { h.model.saved.opacity = v; h.model.dirty = true; return }
+        .KeepOpacity => { h.keep(now); return }
+        .StartRename(pane) => h.start_rename(pane, now)
+        .RenameFocused => { if h.model.desk.focus() is .Some(pane) { h.start_rename(pane, now) } }
+        .FinishRename => h.finish_rename(now)
+        .CancelRename => h.model.rename = .None
+        .Detach(pane) => h.model.errands.push(.Detach { pane, carried: false })
+        .Return => h.model.errands.push(.Return)
+        .Bigger => h.set_size(h.model.saved.font_size + 1.0, now)
+        .Smaller => h.set_size(h.model.saved.font_size - 1.0, now)
+        .NormalSize => h.set_size(DEFAULT_SIZE, now)
+    }
+    h.arrange(now)
+    h.refresh_documents()
+}
+
+/// Carries out what the interface sent since the last time.
+fn Host.answer(mut h: Host, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+{
+    while !h.model.inbox.is_empty() {
+        for input in move std.mem.replace(mut h.model.inbox, []) {
+            match move input {
+                .Do(msg) => h.carry_out(msg, now)
+                .PathTyped(text) => { h.model.prompt = .Some(text); h.model.dirty = true }
+                .NameTyped(text) => {
+                    if h.model.rename is .Some(r) { h.model.rename = .Some(Rename { pane: r.pane, text }) }
+                    h.model.dirty = true
+                }
+            }
+        }
+    }
+}

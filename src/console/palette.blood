@@ -1,0 +1,22 @@
+namespace orquestator.console
+
+fn rgb(hex: u32) -> vt.Rgb {
+    vt.Rgb { r: (hex >> 16).to_u8(), g: ((hex >> 8) & 255).to_u8(), b: (hex & 255).to_u8() }
+}
+
+/// Reds carry the palette. Green, yellow and blue stay recognisable, because programs use them to
+/// mean something, but are muted to sit next to it.
+const ANSI: [u32; 16] = [
+    0x2A2123, 0xDC1F3A, 0x8FB38A, 0xE0A458, 0x8A9CC4, 0xC2607F, 0x8FB0B3, 0xD9D2D3,
+    0x7A6B6E, 0xFF4057, 0xB4D3AE, 0xF5C77E, 0xAFC0E6, 0xE88AA6, 0xB5D3D6, 0xFFFFFF,
+]
+
+fn palette() -> ui.terminal.Theme {
+    let ansi: [vt.Rgb; 16] = [rgb(0); 16]
+    for i in 0..16u64 { ansi[i] = rgb(ANSI[i]) }
+    ui.terminal.Theme {
+        fg: rgb(0xEDE6E7), bg: rgb(orquestator.theme.GROUND), cursor: rgb(orquestator.theme.RED_BRIGHT), cursor_text: rgb(orquestator.theme.GROUND)
+        selection_bg: rgb(0x7A1426), selection_alpha: 0.6
+        match_bg: rgb(0x5C3A12), active_match_bg: rgb(0xF5C77E), link_color: rgb(0xFF8092), ansi
+    }
+}

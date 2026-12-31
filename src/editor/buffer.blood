@@ -1,0 +1,345 @@
+namespace orquestator.editor
+
+const UNDO_LIMIT: u64 = 2000
+
+/// A place between two characters: a line and a byte in it.
+@derive(Copy, Eq, Show)
+pub struct Pos { pub line: u64, pub byte: u64 }
+
+fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line && a.byte < b.byte) }
+
+struct Edit { from: Pos, removed: str, inserted: str, caret: Pos, anchor: Pos, was: u64, now: u64 }
+
+/// A document being edited. Line breaks are kept as they were in the file.
+pub struct Buffer {
+    pub lines: Vec<str>
+    pub caret: Pos
+    /// The other end of the selection; equal to the caret when there is none.
+    pub anchor: Pos
+    priv goal: Option<u64>
+    priv undone: Vec<Edit>
+    priv done: Vec<Edit>
+    priv revision: u64
+    priv saved: u64
+    priv last_revision: u64
+    priv ending: str
+}
+
+const HOME: Pos = Pos { line: 0, byte: 0 }
+
+/// A file with only `\r\n` breaks keeps them. If they are mixed, each `\r` stays as part of its
+/// line, so saving never rewrites a break the user didn't touch.
+pub fn Buffer.new(text: str) -> Buffer {
+    let ending = if text.contains("\r\n") && !text.replace("\r\n", "").contains("\n") { "\r\n" } else { "\n" }
+    Buffer {
+        lines: text.split(ending), caret: HOME, anchor: HOME, goal: .None
+        undone: [], done: [], revision: 0, saved: 0, last_revision: 0, ending
+    }
+}
+
+pub fn Buffer.text(b: Buffer) -> str { std.text.join(b.lines, b.ending) }
+
+pub fn Buffer.is_dirty(b: Buffer) -> bool { b.revision != b.saved }
+
+pub fn Buffer.mark_saved(mut b: Buffer) { b.saved = b.revision }
+
+/// Changes whenever the text does.
+pub fn Buffer.version(b: Buffer) -> u64 { b.revision }
+
+/// The selection from its start to its end.
+pub fn Buffer.selection(b: Buffer) -> (Pos, Pos) {
+    if b.caret.before(b.anchor) { (b.caret, b.anchor) } else { (b.anchor, b.caret) }
+}
+
+pub fn Buffer.has_selection(b: Buffer) -> bool { b.caret != b.anchor }
+
+fn Buffer.slice(b: Buffer, from: Pos, to: Pos) -> str {
+    if from.line == to.line { return b.lines[from.line][from.byte..to.byte].clone() }
+    let out = b.lines[from.line][from.byte..].clone()
+    for i in from.line + 1..to.line { out.push("\n"); out.push(b.lines[i]) }
+    out.push("\n")
+    out.push(b.lines[to.line][..to.byte])
+    out
+}
+
+pub fn Buffer.selected(b: Buffer) -> str {
+    let (from, to) = b.selection()
+    b.slice(from, to)
+}
+
+/// Where the end of `text` falls when it is written at `from`.
+fn end_of(from: Pos, text: str) -> Pos {
+    let parts = text.split("\n")
+    let last = parts.len() - 1
+    Pos { line: from.line + last, byte: parts[last].len() + (if last == 0 { from.byte } else { 0u64 }) }
+}
+
+/// Swaps a stretch of text without recording it.
+fn Buffer.put(mut b: Buffer, from: Pos, to: Pos, text: str) {
+    let parts = text.split("\n")
+    let tail = b.lines[to.line][to.byte..].clone()
+    let first = b.lines[from.line][..from.byte].clone()
+    first.push(parts[0])
+    if parts.len() == 1 && from.line == to.line {
+        first.push(tail)
+        b.lines[from.line] = move first
+        return
+    }
+    let lines: Vec<str> = []
+    for i in 0..from.line { lines.push(std.mem.take(mut b.lines[i])) }
+    for i in 0..parts.len() {
+        let line = if i == 0 { first.clone() } else { parts[i].clone() }
+        if i + 1 == parts.len() { line.push(tail) }
+        lines.push(move line)
+    }
+    for i in to.line + 1..b.lines.len() { lines.push(std.mem.take(mut b.lines[i])) }
+    b.lines = move lines
+}
+
+/// Letters typed in a row are undone together, one word at a time.
+fn Buffer.joins_last(b: Buffer, from: Pos, to: Pos, text: str) -> bool {
+    if from != to || b.done.is_empty() || b.revision == b.saved { return false }
+    let last: view Edit = b.done[b.done.len() - 1]
+    last.removed.is_empty() && end_of(last.from, last.inserted) == from
+        && !text.contains("\n") && !last.inserted.contains("\n") && !(text == " " && !last.inserted.ends_with(" "))
+        && text.len() <= 4
+}
+
+fn Buffer.replace(mut b: Buffer, from: Pos, to: Pos, text: str) {
+    let removed = b.slice(from, to)
+    if removed.is_empty() && text.is_empty() { return }
+    b.last_revision += 1
+    if b.joins_last(from, to, text) {
+        let at = b.done.len() - 1
+        b.done[at].inserted.push(text)
+        b.done[at].now = b.last_revision
+    } else {
+        if b.done.len() >= UNDO_LIMIT { let _ = b.done.try_remove(0) }
+        b.done.push(Edit { from, removed: move removed, inserted: text.clone(), caret: b.caret, anchor: b.anchor, was: b.revision, now: b.last_revision })
+    }
+    b.revision = b.last_revision
+    b.undone.clear()
+    b.put(from, to, text)
+    b.caret = end_of(from, text)
+    b.anchor = b.caret
+    b.goal = .None
+}
+
+pub fn Buffer.undo(mut b: Buffer) {
+    let .Some(e) = b.done.try_remove(b.done.len().saturating_sub(1)) else { return }
+    b.put(e.from, end_of(e.from, e.inserted), e.removed)
+    b.caret = e.caret
+    b.anchor = e.anchor
+    b.revision = e.was
+    b.goal = .None
+    b.undone.push(e)
+}
+
+pub fn Buffer.redo(mut b: Buffer) {
+    let .Some(e) = b.undone.try_remove(b.undone.len().saturating_sub(1)) else { return }
+    b.put(e.from, end_of(e.from, e.removed), e.inserted)
+    b.caret = end_of(e.from, e.inserted)
+    b.anchor = b.caret
+    b.revision = e.now
+    b.goal = .None
+    b.done.push(e)
+}
+
+/// Replaces the selection. Breaks of any kind in `text` become lines.
+pub fn Buffer.insert(mut b: Buffer, text: str) {
+    let (from, to) = b.selection()
+    b.replace(from, to, text.replace("\r\n", "\n").replace("\r", "\n"))
+}
+
+/// Takes a new version of the file, as one step that can be undone.
+pub fn Buffer.adopt(mut b: Buffer, text: str) {
+    let fresh = Buffer.new(text)
+    let caret = b.caret
+    let last = b.lines.len() - 1
+    b.replace(HOME, Pos { line: last, byte: b.lines[last].len() }, std.text.join(fresh.lines, "\n"))
+    b.ending = fresh.ending.clone()
+    b.place(caret, false)
+    b.mark_saved()
+}
+
+/// The nearest valid place to `p`.
+fn Buffer.clamp(b: Buffer, p: Pos) -> Pos {
+    let line = std.num.min(p.line, b.lines.len() - 1)
+    let byte = std.num.min(p.byte, b.lines[line].len())
+    while byte > 0 && !b.lines[line].is_char_boundary(byte) { byte -= 1 }
+    Pos { line, byte }
+}
+
+/// Moves the caret. `select` keeps the other end of the selection where it is.
+pub fn Buffer.place(mut b: Buffer, p: Pos, select: bool) {
+    b.caret = b.clamp(p)
+    if !select { b.anchor = b.caret }
+    b.goal = .None
+}
+
+fn next_in(line: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < line.len() && !line.is_char_boundary(i) { i += 1 }
+    std.num.min(i, line.len())
+}
+
+fn prev_in(line: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let i = at - 1
+    while i > 0 && !line.is_char_boundary(i) { i -= 1 }
+    i
+}
+
+fn Buffer.after(b: Buffer, p: Pos) -> Pos {
+    if p.byte < b.lines[p.line].len() { return Pos { byte: next_in(b.lines[p.line], p.byte), ..p } }
+    if p.line + 1 < b.lines.len() { Pos { line: p.line + 1, byte: 0 } } else { p }
+}
+
+fn Buffer.prior(b: Buffer, p: Pos) -> Pos {
+    if p.byte > 0 { return Pos { byte: prev_in(b.lines[p.line], p.byte), ..p } }
+    if p.line > 0 { Pos { line: p.line - 1, byte: b.lines[p.line - 1].len() } } else { p }
+}
+
+/// 0 for blanks, 1 for words and 2 for signs. Letters outside ASCII are part of words.
+fn class_of(byte: u8) -> u8 {
+    if byte == ' ' || byte == '\t' { return 0 }
+    let word = byte >= 128 || byte == '_' || (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+    if word { 1 } else { 2 }
+}
+
+fn Buffer.word_after(b: Buffer, p: Pos) -> Pos {
+    let line: view str = b.lines[p.line]
+    if p.byte >= line.len() { return b.after(p) }
+    let i = p.byte
+    let kind = class_of(line.byte(i))
+    while i < line.len() && class_of(line.byte(i)) == kind { i += 1 }
+    while i < line.len() && class_of(line.byte(i)) == 0 { i += 1 }
+    Pos { byte: i, ..p }
+}
+
+fn Buffer.word_before(b: Buffer, p: Pos) -> Pos {
+    if p.byte == 0 { return b.prior(p) }
+    let line: view str = b.lines[p.line]
+    let i = p.byte
+    while i > 0 && class_of(line.byte(i - 1)) == 0 { i -= 1 }
+    if i == 0 { return Pos { byte: 0, ..p } }
+    let kind = class_of(line.byte(i - 1))
+    while i > 0 && class_of(line.byte(i - 1)) == kind { i -= 1 }
+    Pos { byte: i, ..p }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Step { Left, Right, WordLeft, WordRight, LineStart, LineEnd, Top, Bottom }
+
+pub fn Buffer.go(mut b: Buffer, step: Step, select: bool) {
+    let c = b.caret
+    if b.has_selection() && !select && step is .Left | .Right {
+        let (from, to) = b.selection()
+        b.place(if step == .Left { from } else { to }, false)
+        return
+    }
+    let last = b.lines.len() - 1
+    b.place(match step {
+        .Left => b.prior(c)
+        .Right => b.after(c)
+        .WordLeft => b.word_before(c)
+        .WordRight => b.word_after(c)
+        .LineStart => {
+            // first to where the text begins, and from there to the margin.
+            let text = indent_of(b.lines[c.line]).len()
+            Pos { byte: if c.byte == text { 0 } else { text }, ..c }
+        }
+        .LineEnd => Pos { byte: b.lines[c.line].len(), ..c }
+        .Top => HOME
+        .Bottom => Pos { line: last, byte: b.lines[last].len() }
+    }, select)
+}
+
+pub fn Buffer.select_all(mut b: Buffer) {
+    b.go(.Bottom, false)
+    b.anchor = HOME
+}
+
+pub fn Buffer.select_word(mut b: Buffer, at: Pos) {
+    let p = b.clamp(at)
+    let line: view str = b.lines[p.line]
+    if line.is_empty() { b.place(p, false); return }
+    let i = std.num.min(p.byte, line.len() - 1)
+    let kind = class_of(line.byte(i))
+    let from = i
+    let to = i
+    while from > 0 && class_of(line.byte(from - 1)) == kind { from -= 1 }
+    while to < line.len() && class_of(line.byte(to)) == kind { to += 1 }
+    b.place(Pos { line: p.line, byte: from }, false)
+    b.place(Pos { line: p.line, byte: to }, true)
+}
+
+/// Deletes the selection, or what `step` goes over.
+pub fn Buffer.erase(mut b: Buffer, step: Step) {
+    if !b.has_selection() { b.go(step, true) }
+    let (from, to) = b.selection()
+    b.replace(from, to, "")
+}
+
+fn indent_of(line: str) -> str {
+    let i: u64 = 0
+    while i < line.len() && class_of(line.byte(i)) == 0 { i += 1 }
+    line[..i].clone()
+}
+
+/// The list marker of a line with its indentation, and the one the next line should have.
+fn marker_of(line: str) -> Option<(str, str)> {
+    let indent = indent_of(line)
+    let rest = line[indent.len()..].clone()
+    for m in ["- [ ] ", "- [x] ", "- ", "* ", "+ ", "> "] {
+        if rest.starts_with(m) { return .Some(("$indent$m", if m == "- [x] " { "$indent- [ ] " } else { "$indent$m" })) }
+    }
+    let digits: u64 = 0
+    while digits < rest.len() && digits < 9 && rest.byte(digits) >= '0' && rest.byte(digits) <= '9' { digits += 1 }
+    if digits == 0 || !rest[digits..].starts_with(". ") { return .None }
+    let n = std.num.parse_u64(rest[..digits]) ?? 0
+    .Some(("$indent${rest[..digits]}. ", "$indent${n + 1}. "))
+}
+
+/// Enter: keeps the indentation and continues lists. On an item left empty it ends the list.
+pub fn Buffer.break_line(mut b: Buffer) {
+    let (from, _) = b.selection()
+    let line = b.lines[from.line].clone()
+    let next = indent_of(line)
+    if marker_of(line) is .Some((marker, following)) {
+        if line == marker && !b.has_selection() {
+            b.replace(Pos { byte: 0, ..from }, Pos { byte: line.len(), ..from }, "")
+            return
+        }
+        if from.byte >= marker.len() { next = following }
+    }
+    if next.len() > from.byte { next = "" }
+    b.insert("\n$next")
+}
+
+const TAB: str = "  "
+
+/// Tab: indents the selected lines, or a list item, or else writes blanks.
+pub fn Buffer.indent(mut b: Buffer, back: bool) {
+    let (from, to) = b.selection()
+    let whole = from.line != to.line || back || marker_of(b.lines[from.line]) is .Some(_)
+    if !whole { b.insert(TAB); return }
+    let (caret, anchor) = (b.caret, b.anchor)
+    let out: Vec<str> = []
+    let shift: Vec<i64> = []
+    for i in from.line..=to.line {
+        let line: view str = b.lines[i]
+        if !back { out.push("$TAB$line"); shift.push(2); continue }
+        let cut = std.num.min(indent_of(line).len(), if line.starts_with("\t") { 1u64 } else { 2u64 })
+        out.push(line[cut..].clone())
+        shift.push(-cut.to_i64())
+    }
+    b.replace(Pos { line: from.line, byte: 0 }, Pos { line: to.line, byte: b.lines[to.line].len() }, std.text.join(out, "\n"))
+    b.place(shifted(anchor, from.line, shift), false)
+    b.place(shifted(caret, from.line, shift), true)
+}
+
+fn shifted(p: Pos, first: u64, by: Vec<i64>) -> Pos {
+    let byte = p.byte.to_i64() + by[p.line - first]
+    Pos { line: p.line, byte: if byte < 0 { 0 } else { byte.to_u64() } }
+}

@@ -1,0 +1,202 @@
+namespace orquestator.markdown
+
+/// A stretch of text with the same formatting.
+@derive(Eq, Show)
+pub struct Span {
+    pub text: str
+    pub strong: bool = false
+    pub emphasis: bool = false
+    pub strike: bool = false
+    pub code: bool = false
+    pub link: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+@derive(Eq, Show)
+pub struct Row { pub cells: Vec<Vec<Span>> }
+
+@derive(Eq, Show)
+pub enum Content {
+    Heading { level: u64, spans: Vec<Span> }
+    Text(Vec<Span>)
+    Code { language: str, lines: Vec<str> }
+    /// The first row is the header.
+    Table { aligns: Vec<Align>, rows: Vec<Row> }
+    Rule
+}
+
+/// One block, with how deep it sits. `marker` is the bullet or number, on the first block of an item.
+@derive(Eq, Show)
+pub struct Piece { pub content: Content, pub list: u64, pub quote: u64, pub marker: str, pub tight: bool }
+
+struct Reader {
+    out: Vec<Piece>
+    list: u64
+    quote: u64
+    marker: str
+}
+
+/// The words a document needs that aren't in it.
+@derive(Eq)
+pub struct Labels {
+    pub image: str = "image"
+    pub note: str = "Note"
+    pub tip: str = "Tip"
+    pub important: str = "Important"
+    pub warning: str = "Warning"
+    pub caution: str = "Caution"
+}
+
+/// GitHub marks some quotes with a tag such as `[!NOTE]`, meant to be read as a title.
+fn title_alert(mut spans: Vec<Span>, l: Labels) {
+    if spans.is_empty() { return }
+    let alerts: Vec<(str, str)> = [
+        ("[!NOTE]", l.note.clone()), ("[!TIP]", l.tip.clone()), ("[!IMPORTANT]", l.important.clone())
+        ("[!WARNING]", l.warning.clone()), ("[!CAUTION]", l.caution.clone())
+    ]
+    for a in alerts {
+        if !spans[0].text.starts_with(a.0) { continue }
+        let rest = spans[0].text[a.0.len()..].clone()
+        spans[0].text = move rest
+        let all: Vec<Span> = [Span { text: "${a.1}\n", strong: true }]
+        for s in spans { if !(all.len() == 1 && s.text.trim().is_empty()) { all.push(s.clone()) } }
+        spans = move all
+        return
+    }
+}
+
+fn Reader.push(mut r: Reader, move content: Content, tight: bool) {
+    let marker = std.mem.replace(mut r.marker, "")
+    r.out.push(Piece { content: move content, list: r.list, quote: r.quote, marker: move marker, tight })
+}
+
+fn marker_of(kind: md.ListKind, task: md.TaskState) -> str {
+    match task {
+        .Checked => "[x]"
+        .Unchecked => "[ ]"
+        .None => match kind { .Bullet => "•", .Ordered { start } => "${start}." }
+    }
+}
+
+fn lossy(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// Splits formatted text into spans. An image shows its description.
+struct SpanReader { image: str, out: Vec<Span>, strong: u64, emphasis: u64, strike: u64, link: Option<str> }
+
+fn SpanReader.new(labels: Labels) -> SpanReader { SpanReader { image: labels.image.clone(), out: [], strong: 0, emphasis: 0, strike: 0, link: .None } }
+
+fn SpanReader.push(mut s: SpanReader, move text: str, code: bool) {
+    if text.is_empty() { return }
+    s.out.push(Span {
+        text: move text, strong: s.strong > 0, emphasis: s.emphasis > 0, strike: s.strike > 0, code, link: s.link.clone()
+    })
+}
+
+fn nest(depth: u64, open: bool) -> u64 { if open { depth + 1 } else { depth.saturating_sub(1) } }
+
+fn SpanReader.count(mut s: SpanReader, tag: md.Tag, open: bool) {
+    match tag {
+        .Strong => s.strong = nest(s.strong, open)
+        .Em => s.emphasis = nest(s.emphasis, open)
+        .Del => s.strike = nest(s.strike, open)
+    }
+}
+
+fn SpanReader.take(mut s: SpanReader, ev: md.Inline) {
+    match ev {
+        .Text { text } => s.push(lossy(text), false)
+        .Code { text } => s.push(lossy(text), true)
+        .Html { .. } => {}
+        .Autolink { text, safe, .. } => {
+            let shown = lossy(text)
+            if safe { s.link = .Some(if shown.contains("://") { shown.clone() } else { "https://$shown" }) }
+            s.push(move shown, false)
+            s.link = .None
+        }
+        .Open { tag } => s.count(tag, true)
+        .Close { tag } => s.count(tag, false)
+        .Link { dest, safe, .. } => s.link = if safe { .Some(lossy(dest)) } else { .None }
+        .EndLink => s.link = .None
+        .Image { .. } => { let tag = "[${s.image}] "; s.push(move tag, true) }
+        .EndImage => {}
+        .Break { kind } => s.push(if kind == .Hard { "\n" } else { " " }, false)
+    }
+}
+
+fn align_of(a: md.Align) -> Align {
+    match a { .Center => .Center, .Right => .Right, .Left | .None => .Left }
+}
+
+fn code_lines(text: [u8]) -> Vec<str> {
+    let all = lossy(text).replace("\t", "    ")
+    let lines = all.lines()
+    if lines.is_empty() { [""] } else { lines }
+}
+
+fn read_table(batch: md.Batch, text: [u8], layout: md.TableLayout, labels: Labels, mut inlines: md.Inlines) -> Content {
+    let aligns: Vec<Align> = []
+    let head = Row { cells: [] }
+    for i in layout.start..layout.end {
+        let column = batch.columns[i]
+        aligns.push(align_of(column.align))
+        let spans = SpanReader.new(labels)
+        inlines.parse_cell(column.cell.slice(text)) { ev => spans.take(ev) }
+        head.cells.push(move spans.out)
+    }
+    let rows: Vec<Row> = [move head]
+    let ends: Vec<md.Span> = []
+    for line in std.text.from_utf8_lossy(text[std.num.min(layout.body, text.len())..]).lines() {
+        if line.trim().is_empty() { continue }
+        ends.clear()
+        md.split_table_row(line, mut ends)
+        let row = Row { cells: [] }
+        for i in 0..aligns.len() {
+            let spans = SpanReader.new(labels)
+            if i < ends.len() { inlines.parse_cell(ends[i].slice(line)) { ev => spans.take(ev) } }
+            row.cells.push(move spans.out)
+        }
+        rows.push(move row)
+    }
+    .Table { aligns: move aligns, rows: move rows }
+}
+
+fn Reader.take(mut r: Reader, batch: md.Batch, labels: Labels, mut inlines: md.Inlines) {
+    for i in 0..batch.events.len() {
+        match batch.events[i] {
+            .Quote { count } => r.quote += count
+            .EndQuote { count } => r.quote = r.quote.saturating_sub(count)
+            .Item { kind, position, task } => {
+                if position is .First { .. } { r.list += 1 }
+                r.marker = marker_of(kind, task)
+            }
+            .EndItem => {}
+            .EndList { count, .. } => r.list = r.list.saturating_sub(count)
+            .Heading { level, text } => {
+                let spans = SpanReader.new(labels)
+                inlines.parse(text.slice(batch.text)) { ev => spans.take(ev) }
+                r.push(.Heading { level, spans: move spans.out }, false)
+            }
+            .Para { text, .. } => {
+                let spans = SpanReader.new(labels)
+                inlines.parse(text.slice(batch.text)) { ev => spans.take(ev) }
+                if r.quote > 0 { title_alert(mut spans.out, labels) }
+                r.push(.Text(move spans.out), md.is_tight_para(batch.events, i))
+            }
+            .Rule => r.push(.Rule, false)
+            .Code { info, text } => r.push(.Code {
+                language: lossy(info.slice(batch.text)).trim(), lines: code_lines(text.slice(batch.text))
+            }, false)
+            .Raw { .. } => {}
+            .Table { text, layout } => r.push(read_table(batch, text.slice(batch.text), layout, labels, mut inlines), false)
+        }
+    }
+}
+
+/// Reads GitHub-flavoured Markdown. Any text is valid: what isn't Markdown is a paragraph.
+pub fn read(source: str, labels: Labels) -> Vec<Piece> {
+    let r = Reader { out: [], list: 0, quote: 0, marker: "" }
+    md.parse_events(source, .Gfm) { batch, inlines => r.take(batch, labels, mut inlines) }
+    r.out
+}

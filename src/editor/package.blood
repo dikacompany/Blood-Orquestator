@@ -1,0 +1,6 @@
+/// `orquestator.editor`: a plain text editor without a window. Text, caret, selection, undo and
+/// line wrapping; whoever draws it asks where things are.
+Package {
+    name: "orquestator.editor"
+    caps: []
+}

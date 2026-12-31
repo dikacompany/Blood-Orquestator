@@ -1,0 +1,453 @@
+namespace orquestator.app
+
+/// The four buttons of a header, which don't drag it.
+const HEADER_BUTTONS_W: f32 = 118.0
+const GEAR: str = "⚙"
+const TAB_W: f32 = 168.0
+const NAME_CHARS: u64 = 15
+
+fn styled(mut v: ui.View<Input>, s: ui.Style) -> ui.StyleId { v.style(s) }
+
+fn icon(mut v: ui.View<Input>, key: str, glyph: str, hint: str, msg: Msg) {
+    v.row(key, ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: styled(mut v, orquestator.theme.quiet()) }) { mut v =>
+        v.on_click(.Do(msg))
+        v.describe_click_label(hint)
+        v.text("glyph", glyph, styled(mut v, orquestator.theme.text(orquestator.theme.INK_MUTED, 13.0)))
+    }
+}
+
+fn draw_tab(m: Model, i: u64, w: f32, mut v: ui.View<Input>) {
+    let active = i == m.desk.active
+    let ink = if active { orquestator.theme.INK } else { orquestator.theme.INK_MUTED }
+    let base = if active { orquestator.theme.fill(orquestator.theme.RAISED) } else { orquestator.theme.quiet() }
+    v.col_ix(m.desk.tabs[i].id, ui.Box { w: .Fixed { pt: w }, h: .Fill, style: styled(mut v, base) }) { mut v =>
+        v.on_click(.Do(.SelectTab(i)))
+        v.row("label", ui.Box { h: .Fill, align: .Center, gap: 6.0, pad: ui.Insets { left: 12.0, top: 0.0, right: 4.0, bottom: 0.0 } }) { mut v =>
+            let room = std.f32.max((w - 50.0) / 7.2, 1.0).to_u64()
+            v.text_box("name", ui.tokens.fit(m.tab_name(i), room, .Right), .Fill, .Hug, styled(mut v, orquestator.theme.text(ink, 12.0)))
+            icon(mut v, "close", "×", m.words.close_tab, .CloseTab(i))
+        }
+        let line = if active { orquestator.theme.RED } else { orquestator.theme.SURFACE }
+        v.rect("line", ui.Box { h: .Fixed { pt: 2.0 }, style: styled(mut v, orquestator.theme.fill(line)) })
+    }
+}
+
+fn draw_title(m: Model, mut v: ui.View<Input>) {
+    let style = styled(mut v, orquestator.theme.glass(orquestator.theme.SURFACE, m.saved.solid()))
+    let pad = ui.Insets { left: 6.0, top: 0.0, right: orquestator.theme.CAPTION_W + 8.0, bottom: 0.0 }
+    v.row("title", ui.Box { h: .Fixed { pt: orquestator.theme.TITLE_H }, align: .Center, gap: 6.0, pad, style }) { mut v =>
+        icon(mut v, "side", "≡", m.words.sidebar, .ToggleSidebar)
+        // without the sidebar there would be no way to reach the settings.
+        if !m.saved.sidebar { icon(mut v, "gear", GEAR, m.words.settings, .ToggleSettings) }
+        let n = m.desk.tabs.len()
+        let room = m.width - orquestator.theme.CAPTION_W - 330.0
+        let w = std.f32.clamp(room / n.to_f32(), 60.0, TAB_W)
+        v.row("tabs", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+            for i in 0..n { draw_tab(m, i, w, mut v) }
+            icon(mut v, "new", "+", m.words.new_tab, .NewTab)
+        }
+        v.rect("drag", ui.Box { h: .Fixed { pt: 1.0 } })
+        v.row("actions", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            icon(mut v, "tile", "▦", m.words.tile, .Tile)
+            let quiet = styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK))
+            let main = styled(mut v, orquestator.theme.button(orquestator.theme.RED, orquestator.theme.INK))
+            v.button_styled("document", m.words.document, quiet, .Do(.BrowseDocument))
+            v.button_styled("console", m.words.console, main, .Do(.AskPath))
+        }
+    }
+}
+
+fn section(mut v: ui.View<Input>, key: str, title: str, hint: str, add: Option<Msg>) {
+    v.row(key, ui.Box { h: .Fixed { pt: 30.0 }, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("title", title, .Fill, .Hug, styled(mut v, orquestator.theme.caption()))
+        if add is .Some(msg) { icon(mut v, "add", "+", hint, msg) }
+    }
+}
+
+fn draw_sidebar(m: Model, mut v: ui.View<Input>) {
+    let style = styled(mut v, orquestator.theme.glass(orquestator.theme.SURFACE, m.saved.solid()))
+    v.col("side", ui.Box { w: .Fixed { pt: orquestator.theme.SIDEBAR_W }, h: .Fill, style }) { mut v =>
+        v.scroll("lists", ui.Box { h: .Fill }) { mut v =>
+            section(mut v, "folders", m.words.folders, m.words.save_focused, .Some(.SaveFocused))
+            if m.saved.folders.is_empty() {
+                v.row("none", ui.Box { pad: ui.Insets.xy(14.0, 4.0) }) { mut v =>
+                    v.text_box("text", m.words.no_folders, .Fill, .Hug, styled(mut v, ui.Style { text_trim: .None, ..orquestator.theme.text(orquestator.theme.INK_MUTED, 11.0) }))
+                }
+            }
+            for i in 0..m.saved.folders.len() { draw_folder(m.saved.folders[i], m.words, i, mut v) }
+            section(mut v, "documents", "MARKDOWN", m.words.open_document, .Some(.BrowseDocument))
+            for i in 0..m.documents.len() {
+                v.row_at("doc", i, ui.Box { h: .Fixed { pt: 26.0 }, align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0), style: styled(mut v, orquestator.theme.quiet()) }) { mut v =>
+                    v.on_click(.Do(.OpenDocument(i)))
+                    v.text("mark", "#", styled(mut v, orquestator.theme.text(orquestator.theme.RED, 12.0)))
+                    v.text("name", ui.tokens.fit(m.documents[i], 24, .Middle), styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+                }
+            }
+        }
+        v.row("settings", ui.Box { h: .Fixed { pt: 38.0 }, align: .Center, gap: 9.0, pad: ui.Insets.xy(14.0, 0.0), style: styled(mut v, orquestator.theme.quiet()) }) { mut v =>
+            v.on_click(.Do(.ToggleSettings))
+            v.text("gear", GEAR, styled(mut v, orquestator.theme.text(orquestator.theme.RED, 15.0)))
+            v.text("text", m.words.settings, styled(mut v, orquestator.theme.text(orquestator.theme.INK_MUTED, 12.0)))
+        }
+    }
+}
+
+fn draw_folder(f: orquestator.store.Folder, words: orquestator.words.Words, i: u64, mut v: ui.View<Input>) {
+    v.row_at("folder", i, ui.Box { h: .Fixed { pt: 40.0 }, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 6.0, bottom: 0.0 }, style: styled(mut v, orquestator.theme.quiet()) }) { mut v =>
+        v.on_click(.Do(.OpenFolder(i)))
+        v.col("text", ui.Box { gap: 6.0 }) { mut v =>
+            v.text("name", ui.tokens.fit(f.name, 20, .Right), styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+            v.text("path", ui.tokens.fit(f.path, 24, .Middle), styled(mut v, orquestator.theme.text(orquestator.theme.INK_MUTED, 10.0)))
+        }
+        icon(mut v, "tab", "↗", words.open_in_tab, .OpenFolderInTab(i))
+        icon(mut v, "forget", "×", words.forget, .ForgetFolder(i))
+    }
+}
+
+/// Every console shares one body of blood, so it flows from one to the next.
+fn paint_blood(m: Model, area: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    if !m.saved.blood || m.picture.cols == 0 { return }
+    let cw = area.w / m.picture.cols.to_f32()
+    let ch = area.h / m.picture.rows.to_f32()
+    let font = ui.Font { scale: 1.0, face: m.type.regular, size_pt: m.type.size, explicit_face: true }
+    let inks: Vec<ui.Color> = [orquestator.theme.color(rgb) for rgb in orquestator.theme.BLOOD]
+    m.picture.each_run { r =>
+        let _ = v.paint_text(std.text.from_utf8_lossy(m.picture.text(r)), ui.PaintText {
+            at: ui.Rect.new(r.start.to_f32() * cw, r.row.to_f32() * ch, (r.end - r.start).to_f32() * cw + cw, ch)
+            color: inks[r.shade.to_u64()], font
+        })
+    }
+}
+
+fn ink_color(ink: orquestator.markdown.Ink) -> ui.Color { orquestator.theme.color(text_ink(ink)) }
+
+fn text_ink(ink: orquestator.markdown.Ink) -> u32 {
+    match ink {
+        .Text => 0xDDD5D6u32
+        .Muted | .Comment => orquestator.theme.INK_MUTED
+        .Heading => orquestator.theme.INK
+        .Link => 0xFF8092u32
+        .Code | .Literal => 0xE0A458u32
+        .Keyword | .Name => orquestator.theme.RED_BRIGHT
+    }
+}
+
+fn panel_color(f: orquestator.markdown.Fill) -> ui.Color { orquestator.theme.color(panel_ink(f)) }
+
+fn panel_ink(f: orquestator.markdown.Fill) -> u32 {
+    match f {
+        .Code => 0x161213u32
+        .Inline => 0x2A1A1Du32
+        .Quote => orquestator.theme.RED
+        .Rule => orquestator.theme.RULE
+        .Header => orquestator.theme.RAISED
+    }
+}
+
+/// The thin scroll bar, for where a minimap doesn't fit.
+fn paint_thumb(whole: f32, scroll: f32, r: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    if whole <= r.h { return }
+    let h = std.f32.max(r.h * r.h / whole, 24.0)
+    let y = (r.h - h) * scroll / (whole - r.h)
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(r.w - 6.0, y, 4.0, h), fill: orquestator.theme.color(0x5A1A26), radius: 2.0 })
+}
+
+/// Draws only what the pane shows, so a long document costs the same as a short one.
+fn draw_preview(p: Paper, solid: f32, r: orquestator.layout.Rect, thumb: bool, mut v: ui.View<Input>) {
+    let style = styled(mut v, ui.Style { bg: .Some(ui.Color.from_rgb(0x0E0B0C, 0.94f32 * solid)), clip_children: true })
+    v.stack("paper", ui.Box { w: .Fixed { pt: r.w }, h: .Fill, style }) { mut v =>
+        let left = column_left(r.w)
+        let top = PAGE_PAD - p.scroll
+        for b in p.page.panels {
+            let y = b.y + top
+            if y + b.h < 0.0 || y > r.h { continue }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + b.x, y, b.w, b.h), fill: panel_color(b.fill), radius: if b.fill is .Code | .Inline { 3.0 } else { 0.0 } })
+        }
+        for t in p.page.marks {
+            let y = t.y + top
+            if y + t.h < 0.0 || y > r.h { continue }
+            let font = ui.Font { scale: 1.0, face: face_of(t.look.face), size_pt: t.look.size, explicit_face: true }
+            let inset = (t.h - t.look.size * 1.33f32) * 0.5
+            let color = ink_color(t.look.ink)
+            let _ = v.paint_text(t.text, ui.PaintText { at: ui.Rect.new(left + t.x, y + inset, t.w + 4.0, t.h), color, font })
+            if t.look.strike { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left + t.x, y + t.h * 0.52, t.w, 1.0), fill: color }) }
+        }
+        let whole = p.page.height + PAGE_PAD * 2.0
+        if thumb { paint_thumb(whole, p.scroll, r, mut v) }
+    }
+}
+
+/// The name of a pane, or the field to change it.
+fn draw_name(m: Model, pane: u64, room: f32, ink: u32, mut v: ui.View<Input>) {
+    if m.rename is .Some(r) {
+        if r.pane == pane {
+            let style = styled(mut v, ui.Style { pad: ui.Insets.xy(6.0, 0.0), bg: .Some(orquestator.theme.color(orquestator.theme.GROUND)), caret_ink: .Some(orquestator.theme.color(orquestator.theme.RED_BRIGHT)), ..orquestator.theme.text(orquestator.theme.INK, 11.5) })
+            v.field("rename", m.words.name_field, r.text, ui.FieldSpec { style, h: .Fixed { pt: 20.0 } }) { move text => .NameTyped(text) }
+            v.on_key(.Enter, ui.Mods {}, .Do(.FinishRename))
+            v.on_key(.Escape, ui.Mods {}, .Do(.CancelRename))
+            return
+        }
+    }
+    let chars = std.f32.max(room / 6.8, 1.0).to_u64()
+    let unsaved = match m.paper(pane) { .Some(i) => m.papers[i].is_dirty(), .None => false }
+    let shown = ui.tokens.fit(if unsaved { "● ${m.name_of(pane)}" } else { m.name_of(pane) }, chars, .Right)
+    v.text("name", shown, styled(mut v, orquestator.theme.text(ink, 11.5)))
+    let rest = chars.saturating_sub(shown.len() + 2)
+    let detail = if m.paper(pane) is .Some(_) { "markdown" } else { m.folder_of(pane) }
+    v.text_box("detail", if rest > 8 { ui.tokens.fit(detail, rest, .Middle) } else { "" }, .Fill, .Hug, styled(mut v, orquestator.theme.text(orquestator.theme.INK_MUTED, 10.5)))
+}
+
+fn tone_color(t: orquestator.editor.Tone) -> ui.Color { orquestator.theme.color(tone_ink(t)) }
+
+fn tone_ink(t: orquestator.editor.Tone) -> u32 {
+    match t {
+        .Text => 0xDDD5D6u32
+        .Heading => orquestator.theme.RED_BRIGHT
+        .Marker => orquestator.theme.INK
+        .Quote => orquestator.theme.INK_MUTED
+        .Code => 0xE0A458u32
+    }
+}
+
+/// The part of a row that is selected, in cells.
+fn selected_cells(d: Draft, r: orquestator.editor.Row) -> Option<(u64, u64)> {
+    if !d.text.has_selection() { return .None }
+    let (from, to) = d.text.selection()
+    if r.line < from.line || r.line > to.line { return .None }
+    let first = if r.line == from.line { std.num.max(from.byte, r.start) } else { r.start }
+    let last = if r.line == to.line { std.num.min(to.byte, r.end) } else { r.end }
+    if first > last || (first == last && r.line == to.line) { return .None }
+    let a = d.text.column_of(r, orquestator.editor.Pos { line: r.line, byte: first })
+    let b = d.text.column_of(r, orquestator.editor.Pos { line: r.line, byte: last })
+    // a selected line break shows as one more cell.
+    .Some((a, if r.line < to.line && r.end == d.text.lines[r.line].len() { b + 1 } else { b }))
+}
+
+fn draw_draft(m: Model, p: Paper, d: Draft, r: orquestator.layout.Rect, thumb: bool, mut v: ui.View<Input>) {
+    let focused = m.focused && m.desk.focus() == .Some(p.id)
+    let cell = m.type.metrics
+    let style = styled(mut v, ui.Style { bg: .Some(ui.Color.from_rgb(orquestator.theme.GROUND, 0.88f32 * m.saved.solid())), clip_children: true })
+    v.stack("draft", ui.Box { w: .Fixed { pt: r.w }, h: .Fill, style }) { mut v =>
+        if d.rows.is_empty() { return }
+        let first = (std.f32.max(d.scroll - DRAFT_PAD, 0.0) / cell.cell_h).to_u64()
+        let last = std.num.min(first + (r.h / cell.cell_h).to_u64() + 2, d.rows.len())
+        let top = DRAFT_PAD - d.scroll
+        for i in first..last {
+            if selected_cells(d, d.rows[i]) is .Some((a, b)) {
+                let at = ui.Rect.new(DRAFT_PAD + a.to_f32() * cell.cell_w, top + i.to_f32() * cell.cell_h, (b - a).to_f32() * cell.cell_w, cell.cell_h)
+                let _ = v.paint_rect(ui.PaintRect { at, fill: orquestator.theme.color(0x5A1220) })
+            }
+        }
+        if thumb { paint_thumb(d.height(m.type), d.scroll, r, mut v) }
+        if focused {
+            let (x, y) = d.caret_at(m.type)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, y, 2.0, cell.cell_h), fill: orquestator.theme.color(orquestator.theme.RED_BRIGHT) })
+        }
+        let font = ui.Font { scale: 1.0, face: m.type.regular, size_pt: m.type.size, explicit_face: true }
+        for i in first..last {
+            let y = top + i.to_f32() * cell.cell_h
+            let color = tone_color(d.tones[d.rows[i].line])
+            for piece in d.text.pieces(d.rows[i]) {
+                let w = (piece.text.len() + 2).to_f32() * cell.cell_w
+                let _ = v.paint_text(piece.text, ui.PaintText { at: ui.Rect.new(DRAFT_PAD + piece.column.to_f32() * cell.cell_w, y, w, cell.cell_h), color, font })
+            }
+        }
+    }
+}
+
+/// The whole document in small, with a box over what is on screen.
+fn draw_map(m: Model, i: u64, r: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    let p: view Paper = m.papers[i]
+    let s = p.strip(m.type, r.w, r.h)
+    let style = styled(mut v, ui.Style { bg: .Some(ui.Color.from_rgb(orquestator.theme.SURFACE, 0.92f32 * m.saved.solid())), clip_children: true })
+    v.stack("map", ui.Box { w: .Fixed { pt: MAP_W }, h: .Fill, style }) { mut v =>
+        let hot = m.mapping is .Some(_) || m.on_map(i)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(0.0, s.box_top(), MAP_W, s.box_height()), fill: ui.Color.from_rgb(orquestator.theme.RED, if hot { 0.16 } else { 0.08 })
+        })
+        let bars = match p.draft { .Some(d) => d.outline.view_of(), .None => p.outline.view_of() }
+        let across = std.f32.min(s.scale, (MAP_W - MAP_PAD * 2.0) / map_width(m, p))
+        for b in bars {
+            let y = b.y * s.scale - s.offset()
+            if y + b.h * s.scale < 0.0 || y > r.h { continue }
+            let at = ui.Rect.new(MAP_PAD + b.x * across, y, std.f32.max(b.w * across, 1.0), std.f32.max(b.h * s.scale, 1.0))
+            let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.from_rgb(b.ink, 0.62) })
+        }
+        if p.draft is .Some(d) {
+            let (_, y) = d.caret_at(m.type)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, (y + d.scroll) * s.scale - s.offset(), MAP_W, 1.5), fill: orquestator.theme.color(orquestator.theme.RED_BRIGHT) })
+        }
+    }
+}
+
+/// How wide the text the minimap reduces is.
+fn map_width(m: Model, p: Paper) -> f32 {
+    match p.draft { .Some(d) => std.f32.max(d.columns.to_f32() * m.type.metrics.cell_w, 1.0), .None => std.f32.max(p.width, 1.0) }
+}
+
+/// A document: its page, or its text with the page next to it when there is room.
+fn draw_paper(m: Model, i: u64, r: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    let p: view Paper = m.papers[i]
+    let halves = p.halves(r.w)
+    let preview = orquestator.layout.Rect { w: halves.preview, ..r }
+    v.row("document", ui.Box { h: .Fill }) { mut v =>
+        if p.draft is .Some(d) {
+            draw_draft(m, p, d, orquestator.layout.Rect { w: halves.editor, ..r }, halves.map <= 0.0, mut v)
+            if halves.map > 0.0 { draw_map(m, i, r, mut v) }
+            if halves.preview > 0.0 { draw_preview(p, m.saved.solid(), preview, true, mut v) }
+        } else {
+            draw_preview(p, m.saved.solid(), preview, halves.map <= 0.0, mut v)
+            if halves.map > 0.0 { draw_map(m, i, r, mut v) }
+        }
+    }
+}
+
+fn draw_header(m: Model, pane: u64, w: f32, mut v: ui.View<Input>) {
+    let active = m.desk.focus() == .Some(pane)
+    let style = styled(mut v, orquestator.theme.glass(if active { orquestator.theme.RED_DEEP } else { orquestator.theme.SURFACE }, m.saved.solid()))
+    let right = if m.floating { orquestator.theme.CAPTION_W } else { 3.0 }
+    let height = if m.floating { orquestator.theme.TITLE_H } else { orquestator.theme.HEADER_H }
+    v.row("header", ui.Box { h: .Fixed { pt: height }, align: .Center, gap: if m.floating { 6.0 } else { 0.0 }, pad: ui.Insets { left: 8.0, top: 0.0, right, bottom: 0.0 }, style }) { mut v =>
+        let light = if active { orquestator.theme.RED } else { orquestator.theme.RULE }
+        v.rect("light", ui.Box { w: .Fixed { pt: 6.0 }, h: .Fixed { pt: 6.0 }, style: styled(mut v, orquestator.theme.fill(light)) })
+        let ink = if active { orquestator.theme.INK } else { orquestator.theme.INK_MUTED }
+        v.row("label", ui.Box { h: .Fill, align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: styled(mut v, ui.Style { clip_children: true }) }) { mut v =>
+            draw_name(m, pane, w - right - HEADER_BUTTONS_W - 34.0, ink, mut v)
+        }
+        if m.screen(pane) is .Some(_) { icon(mut v, "edit", "✎", m.words.rename, .StartRename(pane)) }
+        if m.paper(pane) is .Some(i) {
+            let editing = m.papers[i].draft is .Some(_)
+            icon(mut v, "edit", if editing { "◉" } else { "✎" }, if editing { m.words.preview } else { m.words.edit }, .ToggleEdit(pane))
+        }
+        let saved = m.saved.has(m.folder_of(pane))
+        icon(mut v, "save", if saved { "★" } else { "☆" }, m.words.save_folder, .SaveFolder(pane))
+        if m.floating { icon(mut v, "return", "⇲", m.words.bring_back, .Return) } else {
+            icon(mut v, "detach", "⇱", m.words.take_out, .Detach(pane))
+            icon(mut v, "close", "×", m.words.close, .ClosePane(pane))
+        }
+    }
+}
+
+/// Places one box at a rectangle of the stage.
+fn placed(mut v: ui.View<Input>, name: str, key: u64, r: orquestator.layout.Rect, area: orquestator.layout.Rect, style: ui.StyleId, body: |mut ui.View<Input>| -> ()) {
+    v.col_at(name, key, ui.Box { h: .Fill, pad: ui.Insets { left: r.x - area.x, top: r.y - area.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("box", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { mut v => body(mut v) }
+    }
+}
+
+fn draw_stage(m: Model, mut v: ui.View<Input>) {
+    let area = m.stage()
+    v.stack("stage", ui.Box { h: .Fill, style: styled(mut v, ui.Style { clip_children: true, ..orquestator.theme.glass(orquestator.theme.GROUND, m.saved.solid()) }) }) { mut v =>
+        paint_blood(m, area, mut v)
+        if m.solved.panes.is_empty() && !m.floating { draw_welcome(m.words, mut v) }
+        let clip = styled(mut v, ui.Style { clip_children: true })
+        for p in m.solved.panes {
+            placed(mut v, "pane", p.pane, p.rect, area, clip) { mut v =>
+                if !m.floating { draw_header(m, p.pane, p.rect.w, mut v) }
+                if m.screen(p.pane) is .Some(i) { ui.terminal.view_pane(m.screens[i].pane, mut v) }
+                if m.paper(p.pane) is .Some(i) { draw_paper(m, i, m.body(p.rect), mut v) }
+            }
+        }
+        for i in 0..m.solved.dividers.len() {
+            let d = m.solved.dividers[i]
+            let style = styled(mut v, orquestator.theme.fill(if m.is_hot(d) { orquestator.theme.RED } else { orquestator.theme.RULE }))
+            placed(mut v, "divider", i, d.rect, area, style) { mut _v => () }
+        }
+        if m.lone_piece() is .Some(r) { placed(mut v, "piece", 0, r, area, styled(mut v, orquestator.theme.fill(orquestator.theme.RED_BRIGHT))) { mut _v => () } }
+        if m.ghost is .Some(g) {
+            let style = styled(mut v, ui.Style { bg: .Some(ui.Color.from_rgb(orquestator.theme.RED, 0.28)), border: .Some(orquestator.theme.color(orquestator.theme.RED_BRIGHT)), border_w: 1.5 })
+            placed(mut v, "ghost", 0, g, area, style) { mut _v => () }
+        }
+        if m.held_name() is .Some(name) { draw_held(m, name, area, mut v) } else if !m.hint.is_empty() { draw_tag(m, m.hint, orquestator.theme.RAISED, area, mut v) }
+    }
+}
+
+/// True for the dividers being dragged, or those that would be if the user pressed now.
+fn Model.is_hot(m: Model, d: orquestator.layout.Divider) -> bool {
+    match m.drag {
+        .Dividers(held) => { for h in held { if h.split == d.split && h.index == d.index { return true } }; false }
+        .Pane { .. } => false
+        .None => !m.shift && m.visitor is .None && m.solved.grab(m.pointer_x, m.pointer_y, DIVIDER_SLOP, orquestator.theme.GAP, false).contains(d)
+    }
+}
+
+/// Says what is being moved.
+fn draw_held(m: Model, name: str, area: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    let short = ui.tokens.fit(name, 24, .Right)
+    let text = if m.visitor is .Some(_) { "$short  ·  ${m.words.keep_loose}" } else { short }
+    draw_tag(m, text, orquestator.theme.RED, area, mut v)
+}
+
+/// A tag next to the pointer, kept inside the stage.
+fn draw_tag(m: Model, text: str, fill: u32, area: orquestator.layout.Rect, mut v: ui.View<Input>) {
+    let w = text.str_width().to_f32() * 7.4 + 26.0
+    let x = std.f32.clamp(m.pointer_x + 14.0, area.x, std.f32.max(area.x + area.w - w, area.x))
+    let y = std.f32.clamp(m.pointer_y + 12.0, area.y, std.f32.max(area.y + area.h - 26.0, area.y))
+    let style = styled(mut v, ui.Style { border: .Some(orquestator.theme.color(orquestator.theme.RED)), border_w: 1.0, ..orquestator.theme.fill(fill) })
+    placed(mut v, "tag", 0, orquestator.layout.Rect { x, y, w, h: 26.0 }, area, style) { mut v =>
+        v.row("tag", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.text("text", text, styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+        }
+    }
+}
+
+fn draw_welcome(words: orquestator.words.Words, mut v: ui.View<Input>) {
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+        v.text("name", "BLOOD-ORQUESTATOR", styled(mut v, orquestator.theme.text(orquestator.theme.INK, 26.0)))
+        v.text("text", words.tagline, styled(mut v, orquestator.theme.text(orquestator.theme.INK_MUTED, 12.0)))
+        v.row("buttons", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            v.button_styled("browse", words.open_folder, styled(mut v, orquestator.theme.button(orquestator.theme.RED, orquestator.theme.INK)), .Do(.BrowseFolder))
+            v.button_styled("type", words.type_path, styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK)), .Do(.AskPath))
+        }
+    }
+}
+
+fn draw_prompt(path: str, words: orquestator.words.Words, mut v: ui.View<Input>) {
+    let shade = styled(mut v, ui.Style { bg: .Some(ui.Color.from_rgb(0x000000, 0.6)), overlay: true })
+    v.col("prompt", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 120.0, right: 0.0, bottom: 0.0 }, style: shade }) { mut v =>
+        let card = styled(mut v, ui.Style { pad: ui.Insets.all(18.0), border: .Some(orquestator.theme.color(orquestator.theme.RED)), border_w: 1.0, overlay: true, ..orquestator.theme.fill(orquestator.theme.SURFACE) })
+        v.col("card", ui.Box { w: .Fixed { pt: 520.0 }, gap: 14.0, style: card }) { mut v =>
+            v.text("title", words.prompt_title, styled(mut v, orquestator.theme.caption()))
+            let field = styled(mut v, ui.Style { pad: ui.Insets.xy(10.0, 0.0), border: .Some(orquestator.theme.color(orquestator.theme.RULE)), border_w: 1.0, caret_ink: .Some(orquestator.theme.color(orquestator.theme.RED_BRIGHT)), ..orquestator.theme.text(orquestator.theme.INK, 13.0) })
+            v.field("path", words.path_example, path, ui.FieldSpec { style: field }) { move text => .PathTyped(text) }
+            v.on_key(.Enter, ui.Mods {}, .Do(.SubmitPath))
+            v.on_key(.Escape, ui.Mods {}, .Do(.CancelPath))
+            v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+                let quiet = styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK))
+                v.button_styled("open", words.open, styled(mut v, orquestator.theme.button(orquestator.theme.RED, orquestator.theme.INK)), .Do(.SubmitPath))
+                v.button_styled("browse", words.browse, quiet, .Do(.BrowseFolder))
+                v.button_styled("cancel", words.cancel, quiet, .Do(.CancelPath))
+            }
+        }
+    }
+}
+
+/// Where the name field of a pane is in the tree, to give it the focus.
+fn rename_field(m: Model, pane: u64) -> ui.Id {
+    let main = ui.key("root").child("main")
+    let at = if m.floating { main } else { main.child("body").child("stage").child("pane").index(pane).child("box") }
+    at.child("header").child("label").child("rename")
+}
+
+fn prompt_field() -> ui.Id { ui.key("root").child("prompt").child("card").child("path") }
+
+fn draw(m: Model, mut v: ui.View<Input>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("main", ui.Box { h: .Fill }) { mut v =>
+            if !m.floating { draw_title(m, mut v) } else if m.solved.panes.len() > 0 { draw_header(m, m.solved.panes[0].pane, m.width, mut v) }
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                if m.saved.sidebar && !m.floating { draw_sidebar(m, mut v) }
+                draw_stage(m, mut v)
+            }
+        }
+        if !m.notice.is_empty() {
+            v.col("notice_place", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.all(22.0) }) { mut v =>
+                v.row("notice", ui.Box { w: .Hug, pad: ui.Insets.xy(14.0, 9.0), style: styled(mut v, orquestator.theme.fill(orquestator.theme.RED)) }) { mut v =>
+                    v.text("text", m.notice, styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.0)))
+                }
+            }
+        }
+        if m.settings { draw_settings(m, mut v) }
+        if m.prompt is .Some(path) { draw_prompt(path, m.words, mut v) }
+    }
+}

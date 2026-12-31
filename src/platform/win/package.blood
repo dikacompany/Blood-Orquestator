@@ -1,0 +1,15 @@
+/// `orquestator.win`: what only Windows can do for us. Dialogs and the Explorer are COM, so they go
+/// through a small C file, like the position of our windows; the title bar tells the UI library which parts of it are buttons.
+Package {
+    name: "orquestator.win"
+    caps: []
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }]
+    ffi: Ffi {
+        symbols: ["blood_win_hwnd_for_host", "blood_win_set_titlebar", "blood_win_set_window_opacity", "orquestator_*"]
+        windows: Link {
+            c_sources: ["native/shell.c", "native/screens.c", "native/placement.c"]
+            c_flags: ["-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DCOBJMACROS"]
+            libs: ["shell32", "ole32", "uuid", "user32", "comctl32", "dwmapi"]
+        }
+    }
+}

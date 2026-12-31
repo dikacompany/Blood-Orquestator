@@ -1,0 +1,72 @@
+namespace orquestator.fluid
+
+fn visible(p: Picture) -> u64 {
+    let n: u64 = 0
+    p.each_run { r => n += r.end - r.start }
+    n
+}
+
+test "the blood shows up and leaves room for the text" {
+    let b = Blood.new()
+    let p = Picture.new()
+    b.paint(160, 45, mut p)
+    let share = visible(p) * 100 / (160 * 45)
+    assert share > 8
+    assert share < 70
+}
+
+test "runs rebuild every visible character" {
+    let b = Blood.new()
+    let p = Picture.new()
+    for _ in 0..10u64 { b.advance(16.0) }
+    b.paint(120, 30, mut p)
+    let drawn: u64 = 0
+    for g in p.glyphs { if g != ' ' { drawn += 1 } }
+    assert drawn == visible(p)
+    p.each_run { r => assert p.text(r).len() == r.end - r.start }
+}
+
+test "it keeps moving and every particle stays in the box" {
+    let b = Blood.new()
+    let x = b.drops[100].x
+    b.press(0.5, 0.5)
+    for i in 0..200u64 {
+        if i == 100 { b.release() }
+        b.stir(i.to_f32() / 200.0, 0.4)
+        b.advance(50.0)
+    }
+    assert b.drops[100].x != x
+    for d in b.drops {
+        assert d.x >= 0.0 && d.x <= SPACE_W
+        assert d.y >= 0.0 && d.y <= SPACE_H
+    }
+}
+
+test "tiny and empty windows are fine" {
+    let b = Blood.new()
+    let p = Picture.new()
+    b.paint(0, 0, mut p)
+    b.paint(1, 1, mut p)
+    b.paint(3, 200, mut p)
+    assert p.glyphs.len() == 600
+}
+
+test "painting again allocates nothing" {
+    let b = Blood.new()
+    let p = Picture.new()
+    b.paint(200, 50, mut p)
+    let before = std.perf.heap_allocs()
+    b.advance(16.0)
+    b.paint(200, 50, mut p)
+    assert std.perf.heap_allocs() == before
+}
+
+pub fn bench_frame(mut m: std.perf.Bencher) -> u64 {
+    let b = Blood.new()
+    let p = Picture.new()
+    while m.step() {
+        b.advance(42.0)
+        b.paint(200, 50, mut p)
+    }
+    p.glyphs[0].to_u64()
+}

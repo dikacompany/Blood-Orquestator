@@ -1,0 +1,15 @@
+/// `orquestator.console`: one console. `Session` owns the process, `Screen` owns what it shows, and
+/// neither knows about the other.
+Package {
+    name: "orquestator.console"
+    // `ui.terminal` can also reach remote terminals, so it asks for more than this package uses.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "orquestator.theme", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
+    ]
+    ffi: Ffi { symbols: [] }
+}

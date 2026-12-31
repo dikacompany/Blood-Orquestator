@@ -1,0 +1,191 @@
+namespace orquestator.app
+
+const DOUBLE_CLICK_NS: u64 = 400000000
+
+/// What the interface can ask for. Drawing only sends these; `actions.blood` carries them out.
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    NewTab, SelectTab(u64), CloseTab(u64), NextTab, PreviousTab
+    NewConsole, NewConsoleBelow, ClosePane(u64), CloseFocused, NextPane, PreviousPane
+    AskPath, SubmitPath, CancelPath, BrowseFolder
+    OpenFolder(u64), OpenFolderInTab(u64), ForgetFolder(u64), SaveFolder(u64), SaveFocused
+    BrowseDocument, OpenDocument(u64), ToggleEdit(u64), EditFocused
+    ToggleBlood, ToggleSidebar, Tile
+    ToggleSettings, PickLanguage(u64), ToggleLiveMove
+    /// While the slider moves, and when it is let go.
+    SetOpacity(f32), KeepOpacity
+    StartRename(u64), RenameFocused, FinishRename, CancelRename
+    /// Takes a pane out to its own window, or brings it back.
+    Detach(u64), Return
+    Bigger, Smaller, NormalSize
+}
+
+pub enum Input { Do(Msg), PathTyped(str), NameTyped(str) }
+
+/// What one window can't do alone. `fleet.blood` carries it out.
+enum Errand {
+    /// `carried` when the user is still holding it.
+    Detach { pane: u64, carried: bool }
+    Carry
+    Return
+    Console { folder: str }
+    Document { path: str }
+}
+
+/// The minimap being dragged, and how far below the top of its box it was taken.
+@derive(Copy)
+struct Mapping { pane: u64, grip: f32 }
+
+/// A name being typed in the header of a pane.
+struct Rename { pane: u64, text: str }
+
+@derive(Eq)
+enum Drag {
+    None
+    Dividers(Vec<orquestator.layout.Divider>)
+    /// A pane held by its header. It counts as a move only once the pointer has travelled.
+    Pane { pane: u64, x: f32, y: f32, moving: bool }
+}
+
+/// Everything a window shows. It holds no process and no system handle. A `floating` window has a
+/// single pane, whose header is the title bar.
+struct Model {
+    words: orquestator.words.Words
+    floating: bool = false
+    desk: orquestator.layout.Desk
+    screens: Vec<orquestator.console.Screen> = []
+    papers: Vec<Paper> = []
+    saved: orquestator.store.Saved
+    documents: Vec<str> = []
+    documents_folder: str = ""
+    type: orquestator.console.Type
+    width: f32
+    height: f32
+    solved: orquestator.layout.Solved
+    blood: orquestator.fluid.Blood
+    picture: orquestator.fluid.Picture
+    drag: Drag = .None
+    mapping: Option<Mapping> = .None
+    pointer_x: f32 = 0.0
+    pointer_y: f32 = 0.0
+    focused: bool = true
+    /// Shift is down: dividers move one at a time.
+    shift: bool = false
+    /// What to say about the divider under the pointer.
+    hint: str = ""
+    prompt: Option<str> = .None
+    settings: bool = false
+    rename: Option<Rename> = .None
+    /// The name of a console from another window that is being held over this one.
+    visitor: Option<str> = .None
+    /// The highlighted landing area, on its way to where it should be.
+    ghost: Option<orquestator.layout.Rect> = .None
+    notice: str = ""
+    notice_until: u64 = 0
+    inbox: Vec<Input> = []
+    errands: Vec<Errand> = []
+    dirty: bool = true
+}
+
+fn on(mut m: Model, move msg: Input, move cmds: ui.Cmds<Input>) -> ui.Cmds<Input> {
+    m.inbox.push(move msg)
+    cmds
+}
+
+/// True while a panel over the window takes the mouse and the keyboard.
+fn Model.is_modal(m: Model) -> bool { m.prompt is .Some(_) || m.settings }
+
+fn Model.screen(m: Model, id: u64) -> Option<u64> {
+    for i in 0..m.screens.len() { if m.screens[i].id == id { return .Some(i) } }
+    .None
+}
+
+fn Model.paper(m: Model, id: u64) -> Option<u64> {
+    for i in 0..m.papers.len() { if m.papers[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Where the panes go: all but the title bar and the sidebar.
+fn Model.stage(m: Model) -> orquestator.layout.Rect {
+    let left = if m.saved.sidebar && !m.floating { orquestator.theme.SIDEBAR_W } else { 0.0 }
+    orquestator.layout.Rect {
+        x: left, y: orquestator.theme.TITLE_H
+        w: std.f32.max(m.width - left, 1.0), h: std.f32.max(m.height - orquestator.theme.TITLE_H, 1.0)
+    }
+}
+
+/// A pane without its header.
+fn Model.body(m: Model, r: orquestator.layout.Rect) -> orquestator.layout.Rect {
+    let head = if m.floating { 0.0 } else { orquestator.theme.HEADER_H }
+    orquestator.layout.Rect { y: r.y + head, h: std.f32.max(r.h - head, 1.0), ..r }
+}
+
+/// The folder of a pane: where its console is now, or where its document is.
+fn Model.folder_of(m: Model, pane: u64) -> str {
+    if m.screen(pane) is .Some(i) { return m.screens[i].folder.clone() }
+    if m.paper(pane) is .Some(i) { return std.path.parent_in(.Windows, m.papers[i].path) ?? "" }
+    ""
+}
+
+fn Model.focused_folder(m: Model) -> str {
+    match m.desk.focus() { .Some(pane) => m.folder_of(pane), .None => "" }
+}
+
+fn Model.tab_name(m: Model, index: u64) -> str {
+    match m.desk.tabs[index].focus { .Some(pane) => m.name_of(pane), .None => m.words.empty_tab.clone() }
+}
+
+/// The name the user gave it, or else the file or folder it is in.
+fn Model.name_of(m: Model, pane: u64) -> str {
+    if m.paper(pane) is .Some(i) { return std.path.file_name_in(.Windows, m.papers[i].path) ?? "" }
+    if m.screen(pane) is .Some(i) { if !m.screens[i].name.is_empty() { return m.screens[i].name.clone() } }
+    orquestator.store.folder_name(m.folder_of(pane))
+}
+
+/// True over the minimap of a document.
+fn Model.on_map(m: Model, i: u64) -> bool {
+    let .Some(r) = m.solved.rect_of(m.papers[i].id) else { return false }
+    let b = m.body(r)
+    let halves = m.papers[i].halves(b.w)
+    let x = m.pointer_x - b.x - halves.map_left()
+    halves.map > 0.0 && x >= 0.0 && x < halves.map && m.pointer_y >= b.y && m.pointer_y < b.y + b.h
+}
+
+/// Where the pane being held would land, whether it is ours or comes from another window.
+fn Model.drop_spot(m: Model) -> Option<orquestator.layout.Spot> {
+    let held: Option<u64> = match m.drag {
+        .Pane { pane, moving, .. } => { if !moving { return .None }; .Some(pane) }
+        .None | .Dividers(_) => { if m.visitor is .None { return .None }; .None }
+    }
+    m.solved.spot_at(m.stage(), m.pointer_x, m.pointer_y, held)
+}
+
+/// The dividers that would move, or are moving, and whether they could be fewer.
+fn Model.at_divider(m: Model) -> Option<(Vec<orquestator.layout.Divider>, bool)> {
+    if m.is_modal() || m.visitor is .Some(_) { return .None }
+    let held = match m.drag {
+        .Pane { .. } => return .None
+        .Dividers(d) => d.clone()
+        .None => m.solved.grab(m.pointer_x, m.pointer_y, DIVIDER_SLOP, orquestator.theme.GAP, m.shift)
+    }
+    if held.is_empty() { return .None }
+    let piece = m.desk.tabs[m.desk.active].tree.segment(m.solved, held[0], m.pointer_x, m.pointer_y)
+    let shorter = held[0].piece_rect(piece) != held[0].rect
+    let many = held.len() > 1 || shorter
+    .Some((move held, many))
+}
+
+/// The piece that Shift would move, to show it before the user presses.
+fn Model.lone_piece(m: Model) -> Option<orquestator.layout.Rect> {
+    if !m.shift || m.drag != .None { return .None }
+    let .Some((held, _)) = m.at_divider() else { return .None }
+    let piece = m.desk.tabs[m.desk.active].tree.segment(m.solved, held[0], m.pointer_x, m.pointer_y)
+    .Some(held[0].piece_rect(piece))
+}
+
+/// The name to show next to the pointer while something is held.
+fn Model.held_name(m: Model) -> Option<str> {
+    if m.visitor is .Some(name) { return .Some(name.clone()) }
+    if m.drag is .Pane { pane, moving, .. } { if moving { return .Some(m.name_of(pane)) } }
+    .None
+}

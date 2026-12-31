@@ -1,0 +1,6 @@
+/// `orquestator.layout`: where every pane goes. Tabs, splits, divider drags and docking, with no
+/// window, no processes and no drawing.
+Package {
+    name: "orquestator.layout"
+    caps: []
+}

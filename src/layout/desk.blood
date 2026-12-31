@@ -1,0 +1,145 @@
+namespace orquestator.layout
+
+/// While `tiled`, panes rearrange themselves into a mosaic as they come and go. Moving one by hand
+/// turns it off, so the app never undoes what the user arranged.
+pub struct Tab { pub id: u64, pub tree: Tree, pub focus: Option<u64>, pub tiled: bool = true }
+
+/// Any screen-like shape works: it only decides which pane has the most room to give.
+const TYPICAL: Rect = Rect { x: 0.0, y: 0.0, w: 1600.0, h: 900.0 }
+
+/// Every tab and which one is in front. Pane ids are unique across tabs.
+pub struct Desk { pub tabs: Vec<Tab>, pub active: u64, priv next_id: u64 }
+
+/// Starts with one empty tab; there is always at least one.
+pub fn Desk.new() -> Desk {
+    let d = Desk { tabs: [], active: 0, next_id: 1 }
+    d.open_tab()
+    d
+}
+
+fn Desk.fresh_id(mut d: Desk) -> u64 {
+    let id = d.next_id
+    d.next_id += 1
+    id
+}
+
+pub fn Desk.open_tab(mut d: Desk) {
+    let id = d.fresh_id()
+    d.tabs.push(Tab { id, tree: Tree.new(), focus: .None })
+    d.active = d.tabs.len() - 1
+}
+
+/// Returns the panes that were in it, so the caller can end their processes.
+pub fn Desk.close_tab(mut d: Desk, index: u64) -> Vec<u64> {
+    if index >= d.tabs.len() { return [] }
+    let panes = d.tabs[index].tree.panes()
+    let _ = d.tabs.try_remove(index)
+    if d.tabs.is_empty() { d.open_tab() }
+    if index < d.active || d.active >= d.tabs.len() { d.active = d.active.saturating_sub(1) }
+    panes
+}
+
+pub fn Desk.select(mut d: Desk, index: u64) { if index < d.tabs.len() { d.active = index } }
+
+pub fn Desk.step(mut d: Desk, forward: bool) {
+    let n = d.tabs.len()
+    d.active = (d.active + (if forward { 1u64 } else { n - 1 })) % n
+}
+
+pub fn Desk.focus(d: Desk) -> Option<u64> { d.tabs[d.active].focus }
+
+pub fn Desk.set_focus(mut d: Desk, pane: u64) {
+    let at = d.active
+    if d.tabs[at].tree.contains(pane) { d.tabs[at].focus = .Some(pane) }
+}
+
+pub fn Desk.has(d: Desk, pane: u64) -> bool { d.tabs[d.active].tree.contains(pane) }
+
+/// Makes room for a new pane in the active tab, focuses it and returns its id. Without a spot it
+/// joins the mosaic, or takes half of the largest pane when the user has their own arrangement.
+pub fn Desk.add_pane(mut d: Desk, spot: Option<Spot>) -> u64 {
+    let pane = d.fresh_id()
+    let at = d.active
+    if spot is .Some(s) {
+        d.tabs[at].tree.land(pane, s)
+        d.tabs[at].tiled = false
+    } else if d.tabs[at].tiled {
+        let all = d.tabs[at].tree.panes()
+        all.push(pane)
+        d.tabs[at].tree = Tree.mosaic(all)
+    } else { d.tabs[at].tree.land(pane, d.tabs[at].tree.roomiest()) }
+    d.tabs[at].focus = .Some(pane)
+    pane
+}
+
+fn Tree.roomiest(t: Tree) -> Spot {
+    let best = Spot.Edge { side: .Right }
+    let most: f32 = 0.0
+    for p in t.solve(TYPICAL, 0.0).panes {
+        if p.rect.w * p.rect.h <= most { continue }
+        most = p.rect.w * p.rect.h
+        best = .Beside { pane: p.pane, side: if p.rect.w >= p.rect.h { .Right } else { .Bottom } }
+    }
+    best
+}
+
+/// Below the focused pane.
+pub fn Desk.spot_below(d: Desk) -> Spot {
+    match d.focus() { .Some(pane) => .Beside { pane, side: .Bottom }, .None => .Edge { side: .Bottom } }
+}
+
+/// Arranges the active tab as an even mosaic again.
+pub fn Desk.tile(mut d: Desk) {
+    let at = d.active
+    d.tabs[at].tree = Tree.mosaic(d.tabs[at].tree.panes())
+    d.tabs[at].tiled = true
+}
+
+pub fn Desk.settle(mut d: Desk, pane: u64, spot: Spot) {
+    let at = d.active
+    if d.tabs[at].tree.settle(pane, spot) { d.tabs[at].tiled = false }
+}
+
+/// Takes a single divider, cut to the piece under the point, so that moving it changes nothing else.
+pub fn Desk.grab_one(mut d: Desk, bounds: Rect, gap: f32, x: f32, y: f32, slop: f32) -> Vec<Divider> {
+    let at = d.active
+    let s = d.tabs[at].tree.solve(bounds, gap)
+    let held = s.grab(x, y, slop, gap, true)
+    if held.is_empty() { return held }
+    if !d.tabs[at].tree.isolate(s, held[0], x, y) { return held }
+    let axis = held[0].axis
+    // the cut leaves other lines ending at the same place: keep the one that runs the same way.
+    for one in d.tabs[at].tree.solve(bounds, gap).dividers {
+        let near = Rect { x: one.rect.x - slop, y: one.rect.y - slop, w: one.rect.w + slop * 2.0, h: one.rect.h + slop * 2.0 }
+        if one.axis == axis && near.contains(x, y) { return [one] }
+    }
+    held
+}
+
+pub fn Desk.drag(mut d: Desk, held: Vec<Divider>, x: f32, y: f32) {
+    let at = d.active
+    d.tabs[at].tree.drag_all(held, x, y)
+    d.tabs[at].tiled = false
+}
+
+pub fn Desk.remove_pane(mut d: Desk, pane: u64) {
+    for t in mut d.tabs {
+        if !t.tree.remove(pane) { continue }
+        if t.tiled { t.tree = Tree.mosaic(t.tree.panes()) }
+        if t.focus == .Some(pane) {
+            let rest = t.tree.panes()
+            t.focus = if rest.is_empty() { .None } else { .Some(rest[rest.len() - 1]) }
+        }
+    }
+}
+
+/// Moves the focus to the next or previous pane of the active tab.
+pub fn Desk.cycle(mut d: Desk, forward: bool) {
+    let at = d.active
+    let panes = d.tabs[at].tree.panes()
+    let n = panes.len()
+    if n == 0 { return }
+    let here: u64 = 0
+    for i in 0..n { if d.tabs[at].focus == .Some(panes[i]) { here = i } }
+    d.tabs[at].focus = .Some(panes[(here + (if forward { 1u64 } else { n - 1 })) % n])
+}

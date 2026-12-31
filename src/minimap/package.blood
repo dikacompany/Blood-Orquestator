@@ -1,0 +1,6 @@
+/// `orquestator.minimap`: the shape of a whole document in a narrow strip, and how the strip and the
+/// document scroll together.
+Package {
+    name: "orquestator.minimap"
+    caps: []
+}

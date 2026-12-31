@@ -1,0 +1,5 @@
+/// `orquestator.store`: what the app keeps between runs, and the Markdown files it reads.
+Package {
+    name: "orquestator.store"
+    caps: [.Env, .Fs]
+}

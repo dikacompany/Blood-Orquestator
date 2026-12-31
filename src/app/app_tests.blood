@@ -1,0 +1,186 @@
+namespace orquestator.app
+
+const CTRL: vt.KeyMods = vt.KeyMods { ctrl: true }
+const CTRL_SHIFT: vt.KeyMods = vt.KeyMods { ctrl: true, shift: true }
+
+fn sample() -> Model {
+    let metrics = ui.terminal.CellMetrics.default_mono()
+    Model {
+        words: orquestator.words.in_language("en")
+        desk: orquestator.layout.Desk.new(), saved: orquestator.store.Saved {}, width: 1200.0, height: 700.0
+        type: orquestator.console.Type { metrics, size: 13.0, regular: 4, bold: 4, italic: 4 }
+        solved: orquestator.layout.Solved { panes: [], dividers: [] }
+        blood: orquestator.fluid.Blood.new(), picture: orquestator.fluid.Picture.new()
+    }
+}
+
+fn add_screen(mut m: Model, folder: str) -> u64 {
+    let id = m.desk.add_pane(.None)
+    m.screens.push(orquestator.console.Screen.new(id, folder, vt.GridSize.new(24, 80), m.type))
+    m.solved = m.desk.tabs[m.desk.active].tree.solve(m.stage(), orquestator.theme.GAP)
+    id
+}
+
+/// The messages that clicking a node sends.
+fn click(mut m: Model, id: ui.Id) -> Vec<Msg> {
+    let w = ui.Scene.open<Input>(1024, m.width, m.height)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(m, mut shell, ui.OutlineText {}, draw)
+    w.input_with(mut m, .Activate { id }, draw, on)
+    let out: Vec<Msg> = []
+    for i in m.inbox { if i is .Do(msg) { out.push(msg) } }
+    m.inbox.clear()
+    out
+}
+
+test "shortcuts leave plain keys and plain Ctrl to the console" {
+    assert shortcut('t', CTRL_SHIFT) == .Some(.NewTab)
+    assert shortcut('T', CTRL_SHIFT) == .Some(.NewTab)
+    assert shortcut(ui.engine.HOST_KEY_TAB, CTRL) == .Some(.NextTab)
+    let plain: Vec<i32> = ['c', 'd', 'v', 'z', 'r', 'l']
+    for letter in plain { assert shortcut(letter, CTRL) is .None }
+    // copy, paste and find belong to the terminal.
+    let edits: Vec<i32> = ['c', 'v', 'f']
+    for letter in edits { assert shortcut(letter, CTRL_SHIFT) is .None }
+    assert shortcut('t', vt.KeyMods {}) is .None
+}
+
+test "buttons send what they say" {
+    let m = sample()
+    m.saved.add("C:\\work", "")
+    let pane = add_screen(mut m, "C:\\work")
+    let main = ui.key("root").child("main")
+    assert click(mut m, main.child("title").child("actions").child("console")) == [Msg.AskPath]
+    assert click(mut m, main.child("title").child("side")) == [Msg.ToggleSidebar]
+    assert m.folder_of(pane) == "C:\\work"
+    assert m.tab_name(0) == "work"
+}
+
+test "the stage leaves room for the title and the sidebar" {
+    let m = sample()
+    assert m.stage().x == orquestator.theme.SIDEBAR_W
+    m.saved.sidebar = false
+    assert m.stage() == orquestator.layout.Rect { x: 0.0, y: orquestator.theme.TITLE_H, w: 1200.0, h: 700.0 - orquestator.theme.TITLE_H }
+}
+
+test "a pane lands on another one only after the pointer moved" {
+    let m = sample()
+    let a = add_screen(mut m, "C:\\a")
+    let b = add_screen(mut m, "C:\\b")
+    let over = m.solved.rect_of(b) ?? m.stage()
+    m.pointer_x = over.x + over.w * 0.5
+    m.pointer_y = over.y + over.h * 0.5
+    m.drag = .Pane { pane: a, x: 0.0, y: 0.0, moving: false }
+    assert m.drop_spot() is .None
+    assert m.held_name() is .None
+    m.drag = .Pane { pane: a, x: 0.0, y: 0.0, moving: true }
+    assert m.drop_spot() == .Some(.Swap { pane: b })
+    assert m.held_name() == .Some("a")
+    m.drag = .None
+    m.visitor = .Some("otra")
+    assert m.drop_spot() is .Some(.Beside { .. })
+    assert m.held_name() == .Some("otra")
+}
+
+test "a console shows the name the user gave it" {
+    let m = sample()
+    let a = add_screen(mut m, "C:\\work\\api")
+    assert m.name_of(a) == "api"
+    m.screens[0].name = "servidor"
+    assert m.name_of(a) == "servidor"
+    assert m.tab_name(0) == "servidor"
+    let edit = ui.key("root").child("main").child("body").child("stage").child("pane").index(a).child("box").child("header").child("edit")
+    assert click(mut m, edit) == [Msg.StartRename(a)]
+    m.rename = .Some(Rename { pane: a, text: "x" })
+    let w = ui.Scene.open<Input>(1024, m.width, m.height)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(m, mut shell, ui.OutlineText {}, draw)
+    assert w.rect_of(rename_field(m, a)) is .Some(_)
+}
+
+test "a document reloads only when it changed, and keeps its text if it disappears" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a.md", "# uno")?
+        let .Some(p) = Paper.open(1, "/a.md", orquestator.words.in_language("en")) else { assert false; return }
+        assert !p.reload()
+        std.sys.write_text("/a.md", "# uno\n\ndos")?
+        assert p.reload()
+        assert p.pieces.len() == 2
+        std.sys.Fs.remove("/a.md")?
+        assert !p.reload()
+        assert p.pieces.len() == 2
+        assert !p.follow("/nope.md")
+        assert p.path == "/a.md"
+        assert Paper.open(2, "/nope.md", orquestator.words.in_language("en")) is .None
+    }
+}
+
+test "command line" {
+    let o = parse(["C:\\work", "--shot", "a.png", "3", "notes.md"])
+    assert o.paths == ["C:\\work", "notes.md"]
+    assert o.shot == .Some("a.png")
+    assert o.after_ns == 3 * SECOND_NS
+}
+
+test "Shift narrows what a divider moves, and the hint says so" {
+    let m = sample()
+    for f in ["C:\\a", "C:\\b", "C:\\c", "C:\\d"] { add_screen(mut m, f) }
+    let last = m.solved.panes[3].rect
+    m.pointer_x = last.x + last.w * 0.5
+    m.pointer_y = last.y - 1.0
+    let .Some((_, many)) = m.at_divider() else { assert false; return }
+    assert many
+    assert m.lone_piece() is .None
+    m.shift = true
+    let piece = m.lone_piece() ?? m.stage()
+    assert std.f32.abs(piece.w - last.w) < 4.0
+    m.pointer_y = last.y + last.h * 0.5
+    assert m.lone_piece() is .None
+}
+
+test "a draft saves, protects what isn't saved and notices other programs" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a.md", "uno")?
+        let .Some(p) = Paper.open(1, "/a.md", orquestator.words.in_language("en")) else { assert false; return }
+        assert p.edit()
+        assert !p.is_dirty()
+        // while nothing is unsaved, the draft follows the file.
+        std.sys.write_text("/a.md", "uno dos")?
+        assert p.reload()
+        let .Some(d) = std.mem.replace(mut p.draft, .None) else { assert false; return }
+        assert d.text.text() == "uno dos"
+        d.text.go(.Bottom, false)
+        d.text.insert(" tres")
+        p.draft = .Some(move d)
+        assert p.is_dirty()
+        assert p.save() == .Done
+        assert !p.is_dirty()
+        assert std.sys.Fs.read_text("/a.md")? == "uno dos tres"
+        assert !p.reload()
+
+        // an agent writes the same file while the user has changes.
+        let .Some(e) = std.mem.replace(mut p.draft, .None) else { assert false; return }
+        e.text.insert("!")
+        p.draft = .Some(move e)
+        std.sys.write_text("/a.md", "del agente")?
+        assert !p.reload()
+        assert p.is_dirty()
+        assert std.sys.Fs.read_text("/a.md")? == "del agente"
+    }
+}
+
+test "saving over someone else's version takes asking twice" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a.md", "uno")?
+        let .Some(p) = Paper.open(1, "/a.md", orquestator.words.in_language("en")) else { assert false; return }
+        assert p.edit()
+        let .Some(d) = std.mem.replace(mut p.draft, .None) else { assert false; return }
+        d.text.insert("mio ")
+        p.draft = .Some(move d)
+        std.sys.write_text("/a.md", "del agente")?
+        assert p.save() == .Conflict
+        assert std.sys.Fs.read_text("/a.md")? == "del agente"
+        assert p.save() == .Done
+        assert std.sys.Fs.read_text("/a.md")? == "mio uno"
+    }
+}

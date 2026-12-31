@@ -1,0 +1,102 @@
+namespace orquestator.store
+
+const APP_FOLDER: str = "Blood-Orquestator"
+const FILE: str = "config.json"
+const MAX_DOCUMENT: u64 = 4194304
+const MAX_LISTED: u64 = 200
+
+@derive(Copy, Eq, Show)
+pub enum StoreError {
+    /// It is there but isn't valid. Nothing overwrites it before `Settings.set_aside`.
+    Damaged
+    Unavailable
+}
+
+pub service Settings {
+    /// The defaults when nothing was saved yet.
+    fn load() -> Saved fails { StoreError }
+    fn save(saved: Saved) fails { StoreError }
+    /// Renames a damaged file so its contents aren't lost.
+    fn set_aside() fails { StoreError }
+}
+
+fn home() -> str needs { std.sys.Env } fails { StoreError } {
+    let .Some(base) = std.sys.Env.var("APPDATA") else { fail StoreError.Unavailable }
+    std.path.join(base, APP_FOLDER)
+}
+
+/// One JSON file in `%APPDATA%\Blood-Orquestator`.
+pub layer Settings.AppData: Settings needs { std.sys.Env, std.sys.Fs } {
+    fn load() -> Saved fails { StoreError } {
+        let path = std.path.join(home()?, FILE)
+        let text = std.sys.Fs.read_text(path) catch {
+            std.sys.IoError { kind: .NotFound, .. } => { return Saved {} }
+            std.sys.IoError { .. } => { fail StoreError.Unavailable }
+            std.Malformed { .. } => { fail StoreError.Damaged }
+        }
+        std.json.decode<Saved>(text) catch { _ => { fail StoreError.Damaged } }
+    }
+    fn save(saved: Saved) fails { StoreError } {
+        let folder = home()?
+        let text = std.json.encode(saved)
+        try {
+            std.sys.Fs.make_dir_all(folder)?
+            std.sys.Fs.write_atomic(std.path.join(folder, FILE), text)?
+        } catch { std.sys.IoError { .. } => { fail StoreError.Unavailable } }
+    }
+    fn set_aside() fails { StoreError } {
+        let path = std.path.join(home()?, FILE)
+        std.sys.Fs.rename(path, "${path}.bad") catch { std.sys.IoError { .. } => { fail StoreError.Unavailable } }
+    }
+}
+
+fn is_markdown(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    low.ends_with(".md") || low.ends_with(".markdown")
+}
+
+/// The Markdown files directly inside `folder`, by name. Empty when it can't be read.
+pub fn documents(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => { return [] } }
+    let names = [e.name.clone() for e in entries if e.kind == .File && is_markdown(e.name)]
+    names.sort()
+    names.truncate(MAX_LISTED)
+    names
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stamp { modified: i64, len: u64 }
+
+/// Changes when the file is saved again. Empty when it isn't there.
+pub fn stamp(path: str) -> Option<Stamp> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(Stamp { modified: s.modified.ns, len: s.len })
+}
+
+/// A document up to 4 MB. Bytes that aren't UTF-8 show as replacement characters.
+pub fn read_document(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_DOCUMENT) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(std.text.from_utf8_lossy(bytes))
+}
+
+/// The exact text of a document, to edit it. `.None` when it isn't UTF-8: saving it back would lose
+/// the bytes that can't be shown.
+pub fn read_exact(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, MAX_DOCUMENT) catch { std.sys.IoError { .. } => { return .None } }
+    if std.bytes.is_valid_utf8(bytes) { .Some(std.text.from_utf8_lossy(bytes)) } else { .None }
+}
+
+/// Saves a document whole or not at all, so a power cut can't leave half of it.
+pub fn write_document(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        // writing through a link would replace the link instead of the file it points to.
+        let real = if std.sys.Fs.exists(path)? { std.sys.Fs.resolve(path)? } else { path.clone() }
+        std.sys.Fs.write_atomic(real, text)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { return false } }
+    s.kind == .Dir
+}

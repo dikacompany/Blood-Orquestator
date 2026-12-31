@@ -1,0 +1,37 @@
+namespace orquestator.app
+
+const LETTER_CASE: i32 = 32
+
+/// The app's own shortcuts. Everything else goes to the console, which is why nearly all of them
+/// use Ctrl+Shift: a plain Ctrl belongs to the program inside.
+fn shortcut(code: i32, mods: vt.KeyMods) -> Option<Msg> {
+    if !mods.ctrl || mods.alt || mods.super_key { return .None }
+    if code == ui.engine.HOST_KEY_TAB { return .Some(if mods.shift { .PreviousTab } else { .NextTab }) }
+    if !mods.shift {
+        return match code {
+            '+' | '=' => .Some(.Bigger)
+            '-' => .Some(.Smaller)
+            '0' => .Some(.NormalSize)
+            ',' => .Some(.ToggleSettings)
+            'e' | 'E' => .Some(.EditFocused)
+            _ => .None
+        }
+    }
+    if code == ui.engine.HOST_KEY_LEFT { return .Some(.PreviousPane) }
+    if code == ui.engine.HOST_KEY_RIGHT { return .Some(.NextPane) }
+    let letter = if code >= 'A' && code <= 'Z' { code + LETTER_CASE } else { code }
+    match letter {
+        't' => .Some(.NewTab)
+        'n' => .Some(.NewConsole)
+        'e' => .Some(.NewConsoleBelow)
+        'w' => .Some(.CloseFocused)
+        'o' => .Some(.AskPath)
+        's' => .Some(.SaveFocused)
+        'm' => .Some(.BrowseDocument)
+        'b' => .Some(.ToggleBlood)
+        'l' => .Some(.ToggleSidebar)
+        'g' => .Some(.Tile)
+        'r' => .Some(.RenameFocused)
+        _ => .None
+    }
+}

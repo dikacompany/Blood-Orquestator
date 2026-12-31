@@ -1,0 +1,16 @@
+namespace orquestator.editor
+
+/// One key in a long document: insert, wrap it all again and look for the caret.
+pub fn bench_key(mut m: std.perf.Bencher) -> u64 {
+    let source = ""
+    for _ in 0..4000u64 { source.push("- una línea normal de un documento largo, con algo de texto para que ocupe dos filas\n") }
+    let b = Buffer.new(source)
+    b.place(Pos { line: 2000, byte: 9 }, false)
+    let total: u64 = 0
+    while m.step() {
+        b.insert("x")
+        let rows = b.rows(60)
+        total = total.wrapping_add(row_of(rows, b.caret) + b.tones().len())
+    }
+    total
+}

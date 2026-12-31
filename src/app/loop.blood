@@ -1,0 +1,221 @@
+namespace orquestator.app
+
+const BLOOD_NS: u64 = 41000000
+/// Without the focus the blood slows down, to leave the machine to whatever has it.
+const BLOOD_IDLE_NS: u64 = 125000000
+const FRAME_NS: u64 = 8000000
+const CHECK_NS: u64 = 1000000000
+const BUSY_WAIT_MS: u64 = 2
+const IDLE_WAIT_MS: u64 = 15
+const EMPTY_WAIT_MS: u64 = 100
+/// More than a screenful at once.
+const FLOOD_BYTES: u64 = 4096
+/// Long enough not to appear when the pointer just crosses a line.
+const HINT_NS: u64 = 250000000
+/// How much of the way the highlight covers in each frame.
+const GHOST_EASE: f32 = 0.38
+const MS: u64 = 1000000
+
+/// Moves what the programs printed to their screens, and closes the consoles that ended.
+fn Host.receive(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let done: Vec<u64> = []
+    h.flooded = false
+    let wishes: Vec<ui.terminal.PaneAction> = []
+    for i in 0..h.sessions.len() {
+        let id = h.sessions[i].id
+        let was = h.sessions[i].life
+        h.received.clear()
+        h.sessions[i].read(mut h.received)
+        let .Some(s) = h.model.screen(id) else { continue }
+        if !h.received.is_empty() {
+            h.busy_until = now + BUSY_NS
+            if h.received.len() >= FLOOD_BYTES { h.flooded = true }
+            h.model.screens[s].pane.feed_deferred(h.received, now, mut wishes)
+        }
+        h.model.screens[s].pane.tick(now, mut wishes)
+        h.grant(id, mut wishes, now)
+        if h.sessions[i].life == was { continue }
+        if h.sessions[i].life is .Ended { code } {
+            if code == .Some(0) { done.push(id); continue }
+            let text = match code { .Some(n) => "${h.model.words.ended_with} $n", .None => h.model.words.ended.clone() }
+            h.model.screens[s].pane.feed_deferred("\r\n\x1b[31m[$text]\x1b[0m\r\n", now, mut wishes)
+        }
+    }
+    if done.is_empty() { return }
+    for id in done { h.model.desk.remove_pane(id); h.drop_pane(id) }
+    h.arrange(now)
+}
+
+/// Rereads the documents on screen that changed, and the list of the focused folder.
+fn Host.check_files(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+    if now - h.checked_at < CHECK_NS { return }
+    h.checked_at = now
+    h.refresh_documents()
+    let changed = false
+    for p in mut h.model.papers { if p.reload() { changed = true } }
+    if changed { h.arrange(now) }
+}
+
+fn Host.flow(mut h: Host, now: u64) {
+    if !h.model.saved.blood { return }
+    let pace = if h.model.focused { BLOOD_NS } else { BLOOD_IDLE_NS }
+    if now - h.blood_at < pace { return }
+    let elapsed = (now - h.blood_at) / MS
+    h.blood_at = now
+    let area = h.model.stage()
+    let m = h.model.type.metrics
+    h.model.blood.advance(elapsed.to_f32())
+    h.model.blood.paint((area.w / m.cell_w).to_u64(), (area.h / m.cell_h).to_u64(), mut h.model.picture)
+    h.model.dirty = true
+}
+
+fn nearer(a: f32, b: f32) -> f32 { if std.f32.abs(b - a) < 0.5 { b } else { a + (b - a) * GHOST_EASE } }
+
+/// Slides the highlight to where the held pane would land, so the eye can follow it.
+fn Host.ease_ghost(mut h: Host) {
+    let .Some(spot) = h.model.drop_spot() else {
+        if h.model.ghost is .Some(_) { h.model.ghost = .None; h.model.dirty = true }
+        return
+    }
+    let want = h.model.solved.spot_rect(h.model.stage(), spot)
+    // it grows from the pointer the first time.
+    let from = h.model.ghost ?? orquestator.layout.Rect { x: h.model.pointer_x, y: h.model.pointer_y, w: 0.0, h: 0.0 }
+    let next = orquestator.layout.Rect { x: nearer(from.x, want.x), y: nearer(from.y, want.y), w: nearer(from.w, want.w), h: nearer(from.h, want.h) }
+    if h.model.ghost == .Some(next) { return }
+    h.model.ghost = .Some(next)
+    h.model.dirty = true
+}
+
+/// Explains Shift once the pointer rests on a line that could move by pieces, or at once while
+/// dragging it. Passing over one says nothing.
+fn Host.explain(mut h: Host, now: u64) {
+    let text = ""
+    if h.model.at_divider() is .Some((_, many)) {
+        if h.hint_since == 0 { h.hint_since = now }
+        let ready = h.model.drag != .None || now - h.hint_since >= HINT_NS
+        if ready && h.model.shift { text = h.model.words.moving_one.clone() } else if ready && many { text = h.model.words.shift_hint.clone() }
+    } else { h.hint_since = 0 }
+    if text != h.model.hint { h.model.hint = move text; h.model.dirty = true }
+}
+
+fn Host.on_screen(h: Host, i: u64) -> bool { h.model.solved.rect_of(h.model.screens[i].id) is .Some(_) }
+
+fn Host.show(mut h: Host, now: u64) needs { ui.WindowHost } {
+    let changed = h.model.dirty
+    for i in 0..h.model.screens.len() {
+        if !h.on_screen(i) { continue }
+        if h.model.screens[i].pane.has_pending_snapshot() { h.model.screens[i].pane.flush_snapshot() }
+        if h.model.screens[i].pane.has_pending_media_sync() { h.model.screens[i].pane.sync_gpu_media(mut h.window) }
+        if h.model.screens[i].pane.dirty { changed = true }
+        h.model.screens[i].pane.dirty = false
+    }
+    if !changed && !h.window.has_pending_submit() && !h.scene.wants_frame() { return }
+    h.shown_at = now
+    h.model.dirty = false
+    h.scene.invalidate()
+    let kind = h.scene.step_host_with(h.model, mut h.window, draw)
+    if !(kind is .Idle) || h.window.has_pending_submit() { let _ = h.window.present(mut h.scene, kind, h.scene.wants_frame()) }
+    for i in 0..h.model.screens.len() { if h.on_screen(i) { h.model.screens[i].pane.mark_presented() } }
+    let _ = h.window.flush_a11y()
+}
+
+/// Tells Windows which parts of the title bar are ours. The rest drags the window, which is what
+/// makes snapping it against the edges of the screen work.
+fn Host.shape_title(mut h: Host) needs { orquestator.win.TitleBar } {
+    let title = ui.key("root").child("main").child("title")
+    let rects: Vec<f32> = []
+    // a floating window is dragged by us, not by Windows, to know when it is over the main one.
+    if h.model.floating { rects = [0.0, 0.0, std.f32.max(h.model.width - orquestator.theme.CAPTION_W, 1.0), orquestator.theme.TITLE_H] }
+    for name in ["side", "tabs", "actions"] {
+        if h.scene.rect_of(title.child(name)) is .Some(r) { rects.push(r.x); rects.push(r.y); rects.push(r.w); rects.push(r.h) }
+    }
+    if rects == h.buttons { return }
+    if orquestator.win.TitleBar.shape(h.window.host_handle(), orquestator.theme.TITLE_H, rects) { h.buttons = move rects }
+}
+
+fn Host.wanted_cursor(h: Host) -> ui.PointerCursor {
+    let (x, y) = (h.model.pointer_x, h.model.pointer_y)
+    if h.model.is_modal() { return .Default }
+    if h.model.drag is .Pane { .. } { return .Pointer }
+    let held = if h.model.drag is .Dividers(d) { d.clone() } else { h.model.solved.grab(x, y, DIVIDER_SLOP, orquestator.theme.GAP, false) }
+    if held.get_cloned(0) is .Some(d) { return if d.axis is .Row { .ResizeEW } else { .ResizeNS } }
+    let .Some(p) = h.model.solved.pane_at(x, y) else { return .Default }
+    if y < h.model.body(p.rect).y { return .Default }
+    if h.model.paper(p.pane) is .Some(i) { return if h.model.papers[i].draft is .Some(_) && h.on_editor(i) { .Text } else { .Default } }
+    let .Some(s) = h.model.screen(p.pane) else { return .Default }
+    if h.model.screens[s].pane.hover is .Some(_) { .Pointer } else { .Text }
+}
+
+/// Puts the cursor and the box for composed characters where they belong.
+fn Host.point(mut h: Host) needs { ui.WindowHost } {
+    let _ = h.window.set_cursor(h.wanted_cursor())
+    let place: Option<ui.Rect> = .None
+    if h.model.desk.focus() is .Some(pane) {
+        if h.model.screen(pane) is .Some(s) {
+            if h.model.solved.rect_of(pane) is .Some(r) {
+                if h.model.screens[s].pane.snap.cursor is .Visible { row, col, .. } {
+                    let m = h.model.screens[s].pane.metrics
+                    let b = h.model.body(r)
+                    place = .Some(ui.Rect.new(b.x + m.pad_x + col.to_f32() * m.cell_w, b.y + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h))
+                }
+            }
+        }
+    }
+    if h.model.desk.focus() is .Some(pane) {
+        if h.model.paper(pane) is .Some(i) {
+            if h.model.papers[i].draft is .Some(d) {
+                let r = h.model.solved.rect_of(pane) ?? h.model.stage()
+                let b = h.model.body(r)
+                let (x, y) = d.caret_at(h.model.type)
+                place = .Some(ui.Rect.new(b.x + x, b.y + y, h.model.type.metrics.cell_w, h.model.type.metrics.cell_h))
+            }
+        }
+    }
+    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) || place == h.ime { return }
+    let cursor = match place { .Some(r) => ui.ImeCursor.at(r, 0, 0), .None => ui.ImeCursor.inactive() }
+    if h.window.set_ime_cursor(cursor) { h.ime = place }
+}
+
+/// How long the window can sleep before something is due.
+fn Host.rest_ms(h: Host, now: u64) -> u64 {
+    if h.flooded { return 0 }
+    if h.model.dirty || h.scene.wants_frame() { return (FRAME_NS - std.num.min(now - h.shown_at, FRAME_NS)) / MS }
+    let wait = if h.sessions.is_empty() { EMPTY_WAIT_MS } else if now < h.busy_until { BUSY_WAIT_MS } else { IDLE_WAIT_MS }
+    if h.model.saved.blood {
+        let pace = if h.model.focused { BLOOD_NS } else { BLOOD_IDLE_NS }
+        wait = std.num.min(wait, (pace - std.num.min(now - h.blood_at, pace)) / MS)
+    }
+    wait
+}
+
+fn Host.turn(mut h: Host, rest: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings, orquestator.win.TitleBar }
+{
+    let count = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut h.events, 0, EVENTS)
+        h.window.poll(rest, mut into)
+    }
+    let now = std.sys.Clock.now()
+    for i in 0..count {
+        let ev = h.events.get(i)
+        h.on_event(ev, now)
+        h.answer(now)
+    }
+    h.receive(now)
+    h.check_files(now)
+    h.refresh_previews(now)
+    h.flow(now)
+    if !h.model.notice.is_empty() && now >= h.model.notice_until { h.model.notice = ""; h.model.dirty = true }
+    if now - h.shown_at >= FRAME_NS { h.ease_ghost(); h.explain(now); h.show(now) }
+    h.shape_title()
+    if count > 0 { h.point() }
+}
+
+fn Host.close(move h: Host) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let Host { window, scene, model, sessions, .. } = move h
+    window.set_visible(false)
+    for s in move sessions { s.close() }
+    for s in mut model.screens { s.pane.release_gpu_media(mut window) }
+    scene.close()
+    window.close()
+}

@@ -1,0 +1,43 @@
+namespace orquestator.minimap
+
+test "each word is a bar" {
+    let out: Vec<Bar> = []
+    add_words(mut out, "ab  ñandú x", 10.0, 5.0, 2.0, 1.0, 7)
+    assert out.len() == 3
+    assert out[0] == Bar { x: 10.0, y: 5.0, w: 4.0, h: 1.0, ink: 7 }
+    assert out[1].x == 18.0
+    assert out[1].w == 10.0
+    assert out[2].x == 30.0
+    add_words(mut out, "   ", 0.0, 0.0, 1.0, 1.0, 0)
+    assert out.len() == 3
+}
+
+test "a short document fits and its box covers it" {
+    let s = Strip { whole: 300.0, view: 600.0, scroll: 0.0, scale: 0.1 }
+    assert s.offset() == 0.0
+    assert s.box_top() == 0.0
+    assert s.scroll_to(500.0) == 0.0
+    assert s.drag_to(50.0) == 0.0
+}
+
+test "the strip and the document reach both ends together" {
+    for whole in [2000.0f32, 9000.0, 80000.0] {
+        let s = Strip { whole, view: 600.0, scroll: 0.0, scale: 0.12 }
+        assert s.offset() == 0.0
+        assert s.box_top() == 0.0
+        let e = Strip { scroll: whole - 600.0, ..s }
+        let bottom = std.f32.min(whole * 0.12, 600.0)
+        assert std.f32.abs(e.box_top() + e.box_height() - bottom) < 0.1
+        assert std.f32.abs(whole * 0.12 - e.offset() - bottom) < 0.1
+    }
+}
+
+test "dragging the box to where it already is doesn't scroll" (seed: u64, mut tape: std.Tape) {
+    let whole = 700.0f32 + tape.pick(90000).to_f32()
+    let s = Strip { whole, view: 600.0, scroll: (whole - 600.0) * tape.pick(100).to_f32() / 100.0, scale: 0.05f32 + tape.pick(10).to_f32() * 0.02 }
+    assert std.f32.abs(s.drag_to(s.box_top()) - s.scroll) < whole * 0.001 + 1.0
+    assert s.box_top() + s.box_height() <= s.view + 0.01
+    let to = s.scroll_to(tape.pick(600).to_f32())
+    assert to >= 0.0 && to <= whole - 600.0
+    let _ = seed
+}

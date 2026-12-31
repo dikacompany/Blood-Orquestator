@@ -1,0 +1,167 @@
+namespace orquestator.layout
+
+/// Lines closer than this count as one.
+const SAME_CUT_PT: f32 = 1.5
+
+/// The piece of a divider that can move without its neighbours, in the coordinate along the line.
+@derive(Copy, Eq, Show)
+pub struct Segment { pub from: f32, pub to: f32 }
+
+fn Axis.other(a: Axis) -> Axis { if a == .Row { .Column } else { .Row } }
+
+fn Rect.start(r: Rect, a: Axis) -> f32 { if a == .Row { r.x } else { r.y } }
+fn Rect.length(r: Rect, a: Axis) -> f32 { if a == .Row { r.w } else { r.h } }
+
+fn Solved.area_of(s: Solved, node: u64) -> Rect {
+    for a in s.areas { if a.node == node { return a.rect } }
+    Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// Where the children of a split end, if it runs along `axis`.
+fn Tree.cuts(t: Tree, s: Solved, node: u64, axis: Axis) -> Vec<f32> {
+    let out: Vec<f32> = []
+    if t.nodes[node].kind is .Split { axis: own, kids } {
+        if own != axis { return out }
+        for i in 1..kids.len() {
+            let before = s.area_of(kids[i - 1])
+            out.push(before.start(axis) + before.length(axis))
+        }
+    }
+    out
+}
+
+/// The two sides of a divider.
+fn Tree.sides(t: Tree, d: Divider) -> Option<(u64, u64)> {
+    if d.split >= t.nodes.len() { return .None }
+    let kids = t.kids(d.split)
+    if d.index + 1 >= kids.len() { return .None }
+    .Some((kids[d.index], kids[d.index + 1]))
+}
+
+/// The shortest piece of `d` around a point: it ends where a line crosses both of its sides.
+pub fn Tree.segment(t: Tree, s: Solved, d: Divider, x: f32, y: f32) -> Segment {
+    let along = d.axis.other()
+    let whole = Segment { from: d.rect.start(along), to: d.rect.start(along) + d.rect.length(along) }
+    let .Some((a, b)) = t.sides(d) else { return whole }
+    let at = if along == .Row { x } else { y }
+    let piece = whole
+    let theirs = t.cuts(s, b, along)
+    for c in t.cuts(s, a, along) {
+        let shared = false
+        for o in theirs { if std.f32.abs(o - c) <= SAME_CUT_PT { shared = true } }
+        if !shared { continue }
+        if c <= at { piece.from = std.f32.max(piece.from, c) } else { piece.to = std.f32.min(piece.to, c) }
+    }
+    piece
+}
+
+/// The rectangle of a piece, to highlight it.
+pub fn Divider.piece_rect(d: Divider, p: Segment) -> Rect {
+    match d.axis {
+        .Row => Rect { y: p.from, h: p.to - p.from, ..d.rect }
+        .Column => Rect { x: p.from, w: p.to - p.from, ..d.rect }
+    }
+}
+
+/// Cuts the tree so that the piece of `d` around a point is a divider of its own. Nothing moves on
+/// screen: a row above another becomes columns side by side only where it has to. False when `d`
+/// is already that short.
+pub fn Tree.isolate(mut t: Tree, s: Solved, d: Divider, x: f32, y: f32) -> bool {
+    let .Some((a, b)) = t.sides(d) else { return false }
+    let along = d.axis.other()
+    let p = t.segment(s, d, x, y)
+    let start = d.rect.start(along)
+    let end = start + d.rect.length(along)
+    if p.from <= start && p.to >= end { return false }
+    // sizes become lengths on screen, so that regrouping keeps every pane where it was.
+    for area in s.areas {
+        let parent = t.nodes[area.node].parent
+        if parent == NONE { continue }
+        if t.nodes[parent].kind is .Split { axis, .. } { t.nodes[area.node].weight = std.f32.max(area.rect.length(axis), 0.01) }
+    }
+    let (lead, trail) = (s.area_of(a), s.area_of(b))
+    let gap = trail.start(d.axis) - lead.start(d.axis) - lead.length(d.axis)
+    let height = lead.length(d.axis) + gap + trail.length(d.axis)
+    let columns: Vec<u64> = []
+    for band in [Segment { from: start, to: p.from }, p, Segment { from: p.to, to: end }] {
+        // a band that starts at a cut also has the gap of that cut before it.
+        let from = if band.from > start { band.from + gap } else { band.from }
+        if band.to - from < SAME_CUT_PT { continue }
+        let upper = t.gather(s, a, along, band)
+        let lower = t.gather(s, b, along, band)
+        t.nodes[upper].weight = lead.length(d.axis)
+        t.nodes[lower].weight = trail.length(d.axis)
+        let column = t.put(Node { parent: NONE, weight: band.to - from, kind: .Split { axis: d.axis, kids: [] } })
+        t.adopt(column, [upper, lower])
+        columns.push(column)
+    }
+    t.nodes[a].kind = if t.nodes[a].kind is .Split { .. } { .Free } else { t.nodes[a].kind.clone() }
+    t.nodes[b].kind = if t.nodes[b].kind is .Split { .. } { .Free } else { t.nodes[b].kind.clone() }
+    let joined = t.put(Node { parent: d.split, weight: height, kind: .Split { axis: along, kids: [] } })
+    t.adopt(joined, move columns)
+    let kids: Vec<u64> = []
+    for k in t.kids(d.split) {
+        if k == a { kids.push(joined) } else if k != b { kids.push(k) }
+    }
+    t.set_kids(d.split, move kids)
+    t.simplify()
+    true
+}
+
+fn Tree.adopt(mut t: Tree, parent: u64, move kids: Vec<u64>) {
+    for k in kids { t.nodes[k].parent = parent }
+    t.set_kids(parent, move kids)
+}
+
+/// The children of `node` inside a band, as one node.
+fn Tree.gather(mut t: Tree, s: Solved, node: u64, along: Axis, band: Segment) -> u64 {
+    let inside: Vec<u64> = []
+    for k in t.kids(node) {
+        let r = s.area_of(k)
+        let middle = r.start(along) + r.length(along) * 0.5
+        if middle > band.from && middle < band.to { inside.push(k) }
+    }
+    if inside.len() == 1 { return inside[0] }
+    let group = t.put(Node { parent: NONE, weight: 1.0, kind: .Split { axis: along, kids: [] } })
+    t.adopt(group, move inside)
+    group
+}
+
+/// Removes splits with one child and splits inside another that runs the same way.
+fn Tree.simplify(mut t: Tree) {
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..t.nodes.len() {
+            let kids = t.kids(i)
+            if kids.is_empty() { continue }
+            let parent = t.nodes[i].parent
+            if kids.len() == 1 {
+                t.nodes[kids[0]].weight = t.nodes[i].weight
+                t.nodes[kids[0]].parent = parent
+                t.nodes[i].kind = .Free
+                t.swap_child(parent, i, kids[0])
+                changed = true
+            } else if parent != NONE {
+                if t.runs_like(parent, i) { t.inline_split(parent, i); changed = true }
+            }
+        }
+    }
+}
+
+fn Tree.runs_like(t: Tree, a: u64, b: u64) -> bool {
+    match (t.nodes[a].kind, t.nodes[b].kind) {
+        (.Split { axis: x, .. }, .Split { axis: y, .. }) => x == y
+        _ => false
+    }
+}
+
+/// Moves the children of a split up to its parent with the lengths they already have.
+fn Tree.inline_split(mut t: Tree, parent: u64, child: u64) {
+    let kids: Vec<u64> = []
+    for k in t.kids(parent) {
+        if k == child { for inner in t.kids(child) { kids.push(inner) } } else { kids.push(k) }
+    }
+    t.nodes[child].kind = .Free
+    t.adopt(parent, move kids)
+}

@@ -1,0 +1,317 @@
+namespace orquestator.layout
+
+const AREA: Rect = Rect { x: 0.0, y: 0.0, w: 1204.0, h: 600.0 }
+
+fn row_of(n: u64) -> Tree {
+    let t = Tree.new()
+    for i in 1..=n { t.dock(i, .None, .Right) }
+    t
+}
+
+fn covers(s: Solved, bounds: Rect, gap: f32) -> bool {
+    let area: f32 = 0.0
+    for p in s.panes { area += p.rect.w * p.rect.h }
+    for d in s.dividers { area += d.rect.w * d.rect.h }
+    let _ = gap
+    std.f32.abs(area - bounds.w * bounds.h) < 1.0
+}
+
+test "consoles open side by side with equal widths" {
+    let s = row_of(3).solve(AREA, 2.0)
+    assert s.panes.len() == 3
+    assert s.dividers.len() == 2
+    assert s.panes[0].rect.w == 400.0
+    assert s.panes[2].rect.w == 400.0
+    assert s.panes[2].rect.x == 804.0
+    assert s.panes[1].rect.h == 600.0
+}
+
+test "dragging a divider resizes only its neighbours" {
+    let t = row_of(3)
+    let before = t.solve(AREA, 2.0)
+    t.drag(before.dividers[0], 200.0)
+    let after = t.solve(AREA, 2.0)
+    assert std.f32.abs(after.panes[0].rect.w - 200.0) < 2.0
+    assert after.panes[2].rect == before.panes[2].rect
+    assert covers(after, AREA, 2.0)
+}
+
+test "a pane never shrinks below the minimum" {
+    let t = row_of(2)
+    t.drag(t.solve(AREA, 2.0).dividers[0], -500.0)
+    assert t.solve(AREA, 2.0).panes[0].rect.w >= MIN_PANE_PT - 1.0
+    t.drag(t.solve(AREA, 2.0).dividers[0], 9000.0)
+    assert t.solve(AREA, 2.0).panes[1].rect.w >= MIN_PANE_PT - 1.0
+}
+
+test "a new window size keeps the proportions" {
+    let t = row_of(2)
+    t.drag(t.solve(AREA, 2.0).dividers[0], 300.0)
+    let small = t.solve(Rect { w: 602.0, ..AREA }, 2.0)
+    assert std.f32.abs(small.panes[0].rect.w - 150.0) < 3.0
+}
+
+test "docking below splits just that pane" {
+    let t = row_of(2)
+    t.dock(9, .Some(2), .Bottom)
+    let s = t.solve(AREA, 2.0)
+    assert t.panes() == [1u64, 2, 9]
+    assert s.panes[0].rect.h == 600.0
+    assert s.panes[1].rect.h == 299.0
+    assert s.panes[2].rect.x == s.panes[1].rect.x
+}
+
+test "closing a pane gives its space back" {
+    let t = row_of(2)
+    t.dock(9, .Some(2), .Bottom)
+    assert t.remove(1)
+    assert t.solve(AREA, 2.0).panes[0].rect.w == AREA.w
+    assert t.remove(2)
+    assert t.solve(AREA, 2.0).panes[0].rect == AREA
+    assert t.remove(9)
+    assert t.is_empty()
+    assert !t.remove(9)
+}
+
+test "moving a pane reorders the row" {
+    let t = row_of(3)
+    assert t.move_pane(3, 1, .Left)
+    assert t.panes() == [3u64, 1, 2]
+    assert !t.move_pane(3, 3, .Left)
+    assert !t.move_pane(3, 77, .Left)
+    assert t.panes().len() == 3
+}
+
+test "any sequence of docks, moves and closes fills the area without losing panes" (seed: u64, mut tape: std.Tape) {
+    let sides: [Side; 4] = [.Left, .Right, .Top, .Bottom]
+    let t = Tree.new()
+    let live: Vec<u64> = []
+    let next: u64 = 1
+    for _ in 0..40u64 {
+        let act = tape.pick(4)
+        let side = sides[tape.pick(4)]
+        if live.is_empty() || (act < 2 && live.len() < 8) {
+            let target: Option<u64> = if live.is_empty() { .None } else { .Some(live[tape.pick(live.len())]) }
+            t.dock(next, target, side)
+            live.push(next)
+            next += 1
+        } else if act == 2 {
+            t.move_pane(live[tape.pick(live.len())], live[tape.pick(live.len())], side)
+        } else {
+            let at = tape.pick(live.len())
+            assert t.remove(live[at])
+            let _ = live.try_remove(at)
+        }
+        let s = t.solve(AREA, 0.0)
+        assert s.panes.len() == live.len()
+        for p in live { assert t.contains(p) }
+        assert live.is_empty() || covers(s, AREA, 0.0)
+        if !s.dividers.is_empty() { t.drag(s.dividers[tape.pick(s.dividers.len())], tape.pick(1200).to_f32()) }
+    }
+    let _ = seed
+}
+
+test "the drop side is the nearest edge" {
+    assert nearest_side(AREA, 10.0, 300.0) == .Left
+    assert nearest_side(AREA, 1190.0, 300.0) == .Right
+    assert nearest_side(AREA, 600.0, 5.0) == .Top
+    assert nearest_side(AREA, 600.0, 595.0) == .Bottom
+}
+
+test "tabs keep their own panes and there is always one" {
+    let d = Desk.new()
+    let a = d.add_pane(.None)
+    d.open_tab()
+    let b = d.add_pane(.None)
+    assert a != b
+    assert d.active == 1
+    assert d.focus() == .Some(b)
+    assert d.close_tab(0) == [a]
+    assert d.active == 0
+    assert d.focus() == .Some(b)
+    assert d.close_tab(0) == [b]
+    assert d.tabs.len() == 1
+    assert d.focus() is .None
+}
+
+test "closing the focused pane focuses another" {
+    let d = Desk.new()
+    let a = d.add_pane(.None)
+    let b = d.add_pane(.None)
+    d.cycle(true)
+    assert d.focus() == .Some(a)
+    d.remove_pane(a)
+    assert d.focus() == .Some(b)
+}
+
+fn grid(n: u64) -> Tree { Tree.mosaic([i for i in 1..=n]) }
+
+/// How many panes each row has, from top to bottom.
+fn rows(s: Solved) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let y: f32 = -1.0
+    for p in s.panes {
+        if p.rect.y != y { out.push(0); y = p.rect.y }
+        let last = out.len() - 1
+        out[last] += 1
+    }
+    out
+}
+
+test "a mosaic has even rows" {
+    assert rows(grid(1).solve(AREA, 2.0)) == [1u64]
+    assert rows(grid(3).solve(AREA, 2.0)) == [3u64]
+    assert rows(grid(4).solve(AREA, 2.0)) == [2u64, 2]
+    assert rows(grid(5).solve(AREA, 2.0)) == [3u64, 2]
+    assert rows(grid(9).solve(AREA, 2.0)) == [3u64, 3, 3]
+    assert rows(grid(10).solve(AREA, 2.0)) == [4u64, 4, 2]
+    assert grid(9).panes() == [1u64, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert Tree.mosaic([]).is_empty()
+}
+
+test "a column line of the mosaic moves as one, or alone" {
+    let t = grid(9)
+    let s = t.solve(AREA, 2.0)
+    let x = s.panes[1].rect.x - 1.0
+    let held = s.grab(x, 100.0, 4.0, 2.0, false)
+    assert held.len() == 3
+    t.drag_all(held, 300.0, 0.0)
+    let after = t.solve(AREA, 2.0)
+    assert after.panes[1].rect.x == after.panes[4].rect.x
+    assert after.panes[4].rect.x == after.panes[7].rect.x
+    assert after.panes[2].rect == s.panes[2].rect
+    let one = after.grab(after.panes[1].rect.x - 1.0, 100.0, 4.0, 2.0, true)
+    assert one.len() == 1
+    t.drag_all(one, 200.0, 0.0)
+    let last = t.solve(AREA, 2.0)
+    assert last.panes[1].rect.x != last.panes[4].rect.x
+}
+
+test "a crossing moves both lines" {
+    let t = grid(4)
+    let s = t.solve(AREA, 2.0)
+    let c = s.panes[3].rect
+    let held = s.grab(c.x - 1.0, c.y - 1.0, 4.0, 2.0, false)
+    assert held.len() == 3
+    t.drag_all(held, 400.0, 200.0)
+    let after = t.solve(AREA, 2.0)
+    assert std.f32.abs(after.panes[0].rect.w - 400.0) < 3.0
+    assert std.f32.abs(after.panes[0].rect.h - 200.0) < 3.0
+    assert after.panes[3].rect.x == after.panes[1].rect.x
+}
+
+test "dropping in the middle swaps, near a side splits, and on the rim takes the whole side" {
+    let t = grid(4)
+    let s = t.solve(AREA, 2.0)
+    let r = s.panes[3].rect
+    assert s.spot_at(AREA, r.x + r.w * 0.5, r.y + r.h * 0.5, .Some(1)) == .Some(.Swap { pane: 4 })
+    assert s.spot_at(AREA, r.x + r.w * 0.5, r.y + r.h * 0.5, .None) is .Some(.Beside { .. })
+    assert s.spot_at(AREA, r.x + r.w * 0.5, r.y + 10.0, .Some(1)) == .Some(.Beside { pane: 4, side: .Top })
+    assert s.spot_at(AREA, r.x + r.w * 0.5, AREA.h - 3.0, .Some(1)) == .Some(.Edge { side: .Bottom })
+    assert s.spot_at(AREA, r.x + r.w * 0.5, r.y + r.h * 0.5, .Some(4)) is .None
+    assert s.spot_at(AREA, -30.0, 10.0, .Some(1)) is .None
+    assert t.settle(1, .Swap { pane: 4 })
+    assert t.panes() == [4u64, 2, 3, 1]
+    assert t.settle(4, .Edge { side: .Bottom })
+    let after = t.solve(AREA, 2.0)
+    assert after.rect_of(4) is .Some(_)
+    assert (after.rect_of(4) ?? AREA).w == AREA.w
+}
+
+test "panes tile themselves until the user arranges them" {
+    let d = Desk.new()
+    for _ in 0..5u64 { d.add_pane(.None) }
+    assert rows(d.tabs[0].tree.solve(AREA, 2.0)) == [3u64, 2]
+    let first = d.tabs[0].tree.panes()[0]
+    d.remove_pane(first)
+    assert rows(d.tabs[0].tree.solve(AREA, 2.0)) == [2u64, 2]
+    let p = d.tabs[0].tree.panes()
+    d.settle(p[0], .Edge { side: .Left })
+    assert !d.tabs[0].tiled
+    let before = d.tabs[0].tree.solve(AREA, 2.0).rect_of(p[3])
+    d.add_pane(.None)
+    assert d.tabs[0].tree.panes().len() == 5
+    let _ = before
+    d.tile()
+    assert rows(d.tabs[0].tree.solve(AREA, 2.0)) == [3u64, 2]
+}
+
+/// Every pane is where it was, give or take the rounding of a point.
+fn same_places(a: Solved, b: Solved) -> bool {
+    if a.panes.len() != b.panes.len() { return false }
+    for p in a.panes {
+        let .Some(r) = b.rect_of(p.pane) else { return false }
+        let off = std.f32.abs(r.x - p.rect.x) + std.f32.abs(r.y - p.rect.y) + std.f32.abs(r.w - p.rect.w) + std.f32.abs(r.h - p.rect.h)
+        if off > 4.0 { return false }
+    }
+    true
+}
+
+/// The panes whose size or place changed.
+fn moved(a: Solved, b: Solved) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in a.panes {
+        let r = b.rect_of(p.pane) ?? AREA
+        if std.f32.abs(r.x - p.rect.x) + std.f32.abs(r.y - p.rect.y) + std.f32.abs(r.w - p.rect.w) + std.f32.abs(r.h - p.rect.h) > 6.0 { out.push(p.pane) }
+    }
+    out.sort()
+    out
+}
+
+fn nine() -> Desk {
+    let d = Desk.new()
+    for _ in 0..9u64 { d.add_pane(.None) }
+    d
+}
+
+test "one piece of a full-width line moves alone" {
+    let d = nine()
+    let before = d.tabs[0].tree.solve(AREA, 2.0)
+    let r = before.panes[4].rect
+    let (x, y) = (r.x + r.w * 0.5, r.y - 1.0)
+    let held = d.grab_one(AREA, 2.0, x, y, 4.0)
+    assert held.len() == 1
+    assert same_places(before, d.tabs[0].tree.solve(AREA, 2.0))
+    d.drag(held, x, y - 60.0)
+    let after = d.tabs[0].tree.solve(AREA, 2.0)
+    assert moved(before, after) == [before.panes[1].pane, before.panes[4].pane]
+    assert covers(after, AREA, 2.0)
+}
+
+test "after moving one piece the others can still move alone" {
+    let d = nine()
+    let start = d.tabs[0].tree.solve(AREA, 2.0)
+    let r = start.panes[4].rect
+    d.drag(d.grab_one(AREA, 2.0, r.x + 50.0, r.y - 1.0, 4.0), 0.0, r.y - 60.0)
+    let before = d.tabs[0].tree.solve(AREA, 2.0)
+    let q = before.rect_of(start.panes[8].pane) ?? AREA
+    let held = d.grab_one(AREA, 2.0, q.x - 1.0, q.y + 60.0, 4.0)
+    d.drag(held, q.x + 70.0, 0.0)
+    let after = d.tabs[0].tree.solve(AREA, 2.0)
+    assert moved(before, after) == [start.panes[7].pane, start.panes[8].pane]
+}
+
+test "a line with nothing to cut moves whole" {
+    let t = row_of(2)
+    let s = t.solve(AREA, 2.0)
+    assert !t.isolate(s, s.dividers[0], s.dividers[0].rect.x, 300.0)
+    assert t.segment(s, s.dividers[0], 0.0, 300.0) == Segment { from: 0.0, to: 600.0 }
+}
+
+test "cutting never moves, loses or overlaps a pane" (seed: u64, mut tape: std.Tape) {
+    let d = Desk.new()
+    for _ in 0..(2 + tape.pick(9)) { d.add_pane(.None) }
+    for _ in 0..12u64 {
+        let before = d.tabs[0].tree.solve(AREA, 2.0)
+        if before.dividers.is_empty() { return }
+        let r = before.dividers[tape.pick(before.dividers.len())].rect
+        let (x, y) = (r.x + r.w * (0.1f32 + tape.pick(9).to_f32() * 0.09), r.y + r.h * (0.1f32 + tape.pick(9).to_f32() * 0.09))
+        let held = d.grab_one(AREA, 2.0, x, y, 3.0)
+        assert same_places(before, d.tabs[0].tree.solve(AREA, 2.0))
+        d.drag(held, x + tape.pick(200).to_f32() - 100.0, y + tape.pick(200).to_f32() - 100.0)
+        let after = d.tabs[0].tree.solve(AREA, 2.0)
+        assert covers(after, AREA, 2.0)
+        assert after.panes.len() == before.panes.len()
+    }
+    let _ = seed
+}

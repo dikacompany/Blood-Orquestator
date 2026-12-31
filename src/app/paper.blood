@@ -1,0 +1,279 @@
+namespace orquestator.app
+
+const PAGE_PAD: f32 = 28.0
+/// Long lines are hard to read, so a wide pane centres the text instead of stretching it.
+const PAGE_MAX_W: f32 = 860.0
+
+/// An open Markdown document.
+struct Paper {
+    id: u64
+    labels: orquestator.markdown.Labels
+    path: str
+    pieces: Vec<orquestator.markdown.Piece>
+    page: orquestator.markdown.Page
+    /// The page reduced to bars, for the minimap.
+    outline: Vec<orquestator.minimap.Bar> = []
+    width: f32 = 0.0
+    scroll: f32 = 0.0
+    stamp: Option<orquestator.store.Stamp> = .None
+    /// The text being edited, or `.None` while it is only being read.
+    draft: Option<Draft> = .None
+}
+
+/// An edition in progress.
+struct Draft {
+    text: orquestator.editor.Buffer
+    rows: Vec<orquestator.editor.Row> = []
+    tones: Vec<orquestator.editor.Tone> = []
+    outline: Vec<orquestator.minimap.Bar> = []
+    columns: u64 = 0
+    cell_h: f32 = 0.0
+    /// The version of the text that `rows` and `tones` describe, and the one in the preview.
+    laid: u64 = std.u64.MAX
+    shown: u64 = 0
+    changed_at: u64 = 0
+    scroll: f32 = 0.0
+    /// The file changed on disk after the user had already edited it here.
+    conflict: bool = false
+}
+
+fn labels_of(w: orquestator.words.Words) -> orquestator.markdown.Labels {
+    orquestator.markdown.Labels {
+        image: w.image.clone(), note: w.note.clone(), tip: w.tip.clone(), important: w.important.clone(), warning: w.warning.clone(), caution: w.caution.clone()
+    }
+}
+
+fn Paper.open(id: u64, path: str, words: orquestator.words.Words) -> Option<Paper> needs { std.sys.Fs } {
+    let p = Paper { id, labels: labels_of(words), path: path.clone(), pieces: [], page: orquestator.markdown.Page { marks: [], panels: [], height: 0.0 } }
+    if p.reload() { .Some(move p) } else { .None }
+}
+
+/// Reads the file again if it changed. A file being written at that moment keeps the old text, and
+/// changes the user hasn't saved are never replaced.
+fn Paper.reload(mut p: Paper) -> bool needs { std.sys.Fs } {
+    let now = orquestator.store.stamp(p.path)
+    if now is .None || now == p.stamp { return false }
+    if p.is_dirty() {
+        if p.draft is .Some(_) { p.set_conflict(true) }
+        return false
+    }
+    let .Some(source) = orquestator.store.read_document(p.path) else { return false }
+    p.stamp = now
+    if move p.draft is .Some(d) {
+        // the draft follows the file, unless it stopped being text we can save back.
+        if orquestator.store.read_exact(p.path) is .Some(text) { d.text.adopt(text); p.draft = .Some(d) } else { p.draft = .None }
+    } else { p.draft = .None }
+    p.pieces = orquestator.markdown.read(source, p.labels)
+    p.width = 0.0
+    true
+}
+
+fn Paper.set_conflict(mut p: Paper, on: bool) {
+    if std.mem.replace(mut p.draft, .None) is .Some(d) { d.conflict = on; p.draft = .Some(move d) }
+}
+
+fn Paper.is_dirty(p: Paper) -> bool { match p.draft { .Some(d) => d.text.is_dirty(), .None => false } }
+
+/// Starts editing. False when the file can't be saved back as it is.
+fn Paper.edit(mut p: Paper) -> bool needs { std.sys.Fs } {
+    let stamp = orquestator.store.stamp(p.path)
+    let .Some(text) = orquestator.store.read_exact(p.path) else { return false }
+    p.stamp = stamp
+    p.draft = .Some(Draft { text: orquestator.editor.Buffer.new(text) })
+    p.width = 0.0
+    true
+}
+
+@derive(Copy, Eq, Show)
+enum Saving { Done, Conflict, Failed }
+
+/// Saves the draft. If the file changed outside it asks first, by answering `Conflict` once.
+fn Paper.save(mut p: Paper) -> Saving needs { std.sys.Fs } {
+    let .Some(d) = std.mem.replace(mut p.draft, .None) else { return .Done }
+    let there = orquestator.store.stamp(p.path)
+    let result = if there is .Some(_) && there != p.stamp && !d.conflict {
+        d.conflict = true
+        Saving.Conflict
+    } else if orquestator.store.write_document(p.path, d.text.text()) {
+        d.text.mark_saved()
+        d.conflict = false
+        p.stamp = orquestator.store.stamp(p.path)
+        Saving.Done
+    } else { Saving.Failed }
+    p.draft = .Some(move d)
+    result
+}
+
+/// Brings the preview up to date with the draft.
+fn Paper.refresh(mut p: Paper) {
+    let .Some(d) = std.mem.replace(mut p.draft, .None) else { return }
+    p.pieces = orquestator.markdown.read(d.text.text(), p.labels)
+    p.width = 0.0
+    d.shown = d.text.version()
+    p.draft = .Some(move d)
+}
+
+fn Paper.speak(mut p: Paper, words: orquestator.words.Words) needs { std.sys.Fs } {
+    p.labels = labels_of(words)
+    if p.draft is .Some(_) { p.refresh(); return }
+    p.stamp = .None
+    let _ = p.reload()
+}
+
+/// Opens another document in its place. The caller makes sure there is nothing unsaved.
+fn Paper.follow(mut p: Paper, path: str) -> bool needs { std.sys.Fs } {
+    p.draft = .None
+    let before = std.mem.replace(mut p.path, path.clone())
+    let stamp = p.stamp
+    p.stamp = .None
+    if p.reload() { p.scroll = 0.0; return true }
+    p.path = before
+    p.stamp = stamp
+    false
+}
+
+fn column_width(w: f32) -> f32 { std.f32.clamp(w - PAGE_PAD * 2.0, 60.0, PAGE_MAX_W) }
+
+/// Left edge of the text inside a pane `w` wide.
+fn column_left(w: f32) -> f32 { std.f32.max((w - column_width(w)) * 0.5, 0.0) }
+
+fn face_of(f: orquestator.markdown.Face) -> u8 {
+    match f { .Body => ui.FACE_REGULAR, .Bold => ui.FACE_SEMIBOLD, .Italic => FACE_ITALIC_TEXT, .Mono => ui.FACE_MONO }
+}
+
+/// The width of each part of a document, from left to right: the editor with its minimap and the
+/// preview, or the preview with its minimap. Zero for what isn't there.
+@derive(Copy)
+struct Halves { editor: f32, preview: f32, map: f32 }
+
+const MAP_W: f32 = 92.0
+const MAP_PAD: f32 = 6.0
+/// With less than this for the text, a thin bar takes the place of the minimap.
+const MAP_MIN_TEXT_W: f32 = 220.0
+/// A line of the editor takes this much of the minimap.
+const MAP_ROW_PT: f32 = 3.0
+const MAP_MAX_SCALE: f32 = 0.14
+
+fn Halves.map_left(h: Halves) -> f32 { if h.editor > 0.0 { h.editor } else { h.preview } }
+fn Halves.preview_left(h: Halves) -> f32 { if h.editor > 0.0 { h.editor + h.map } else { 0.0 } }
+
+/// Text and minimap for a part `w` wide.
+fn with_map(w: f32) -> (f32, f32) { if w - MAP_W >= MAP_MIN_TEXT_W { (w - MAP_W, MAP_W) } else { (w, 0.0) } }
+
+const SPLIT_MIN_W: f32 = 720.0
+
+fn Paper.halves(p: Paper, w: f32) -> Halves {
+    if p.draft is .None {
+        let (preview, map) = with_map(w)
+        return Halves { editor: 0.0, preview, map }
+    }
+    let part = if w < SPLIT_MIN_W { w } else { std.f32.round(w * 0.55) }
+    let (editor, map) = with_map(part)
+    Halves { editor, preview: w - part, map }
+}
+
+fn Paper.fit(mut p: Paper, window: ui.Window, type: orquestator.console.Type, w: f32, h: f32) needs { ui.WindowHost } {
+    let halves = p.halves(w)
+    p.lay_draft(type, halves.editor, h)
+    if halves.preview <= 0.0 { return }
+    let column = column_width(halves.preview)
+    if p.width != column {
+        p.width = column
+        p.page = orquestator.markdown.typeset(p.pieces, column) { (text: str, look: orquestator.markdown.Look) -> f32 =>
+            window.measure_text(text, look.size, face_of(look.face), "")
+        }
+        p.outline = outline_of(p.page)
+    }
+    p.move_to(p.scroll, h)
+}
+
+fn Paper.move_to(mut p: Paper, scroll: f32, h: f32) {
+    p.scroll = std.f32.clamp(scroll, 0.0, std.f32.max(p.page.height + PAGE_PAD * 2.0 - h, 0.0))
+}
+
+/// The page as bars, with the colours it is drawn in.
+fn outline_of(page: orquestator.markdown.Page) -> Vec<orquestator.minimap.Bar> {
+    let out: Vec<orquestator.minimap.Bar> = []
+    for b in page.panels {
+        if b.fill is .Inline { continue }
+        out.push(orquestator.minimap.Bar { x: b.x, y: b.y + PAGE_PAD, w: b.w, h: std.f32.max(b.h, 6.0), ink: panel_ink(b.fill) })
+    }
+    for t in page.marks {
+        let advance = t.w / std.num.max(t.text.str_width(), 1).to_f32()
+        // titles are the landmarks, so they stand out more than on the page.
+        let title = t.look.ink is .Heading && t.look.size > 15.0
+        let (above, h) = if title { (0.1f32, 0.8f32) } else { (0.25f32, 0.5f32) }
+        orquestator.minimap.add_words(mut out, t.text, t.x, t.y + PAGE_PAD + t.h * above, advance, t.h * h, if title { orquestator.theme.RED_BRIGHT } else { text_ink(t.look.ink) })
+    }
+    out
+}
+
+const DRAFT_PAD: f32 = 16.0
+
+/// The text of the draft as bars.
+fn Draft.reduce(d: Draft, type: orquestator.console.Type) -> Vec<orquestator.minimap.Bar> {
+    let out: Vec<orquestator.minimap.Bar> = []
+    let cell = type.metrics
+    for i in 0..d.rows.len() {
+        let y = DRAFT_PAD + (i.to_f32() + 0.2) * cell.cell_h
+        let ink = tone_ink(d.tones[d.rows[i].line])
+        for piece in d.text.pieces(d.rows[i]) {
+            orquestator.minimap.add_words(mut out, piece.text, piece.column.to_f32() * cell.cell_w, y, cell.cell_w, cell.cell_h * 0.6, ink)
+        }
+    }
+    out
+}
+
+/// The minimap of the part it belongs to: the draft while editing, or else the page.
+fn Paper.strip(p: Paper, type: orquestator.console.Type, w: f32, h: f32) -> orquestator.minimap.Strip {
+    let halves = p.halves(w)
+    match p.draft {
+        .Some(d) => orquestator.minimap.Strip { whole: d.height(type), view: h, scroll: d.scroll, scale: MAP_ROW_PT / type.metrics.cell_h }
+        .None => orquestator.minimap.Strip {
+            whole: p.page.height + PAGE_PAD * 2.0, view: h, scroll: p.scroll
+            scale: std.f32.min((MAP_W - MAP_PAD * 2.0) / column_width(halves.preview), MAP_MAX_SCALE)
+        }
+    }
+}
+
+/// Wraps the draft again if its text or its width changed.
+fn Paper.lay_draft(mut p: Paper, type: orquestator.console.Type, w: f32, h: f32) {
+    let .Some(d) = std.mem.replace(mut p.draft, .None) else { return }
+    let columns = std.f32.max((w - DRAFT_PAD * 2.0) / type.metrics.cell_w, 1.0).to_u64()
+    if d.laid != d.text.version() || d.columns != columns || d.cell_h != type.metrics.cell_h || d.rows.is_empty() {
+        d.rows = d.text.rows(columns)
+        d.tones = d.text.tones()
+        d.outline = d.reduce(type)
+        d.columns = columns
+        d.cell_h = type.metrics.cell_h
+        d.laid = d.text.version()
+    }
+    d.scroll_to(d.scroll, type, h)
+    p.draft = .Some(move d)
+}
+
+fn Draft.height(d: Draft, type: orquestator.console.Type) -> f32 { d.rows.len().to_f32() * type.metrics.cell_h + DRAFT_PAD * 2.0 }
+
+fn Draft.scroll_to(mut d: Draft, scroll: f32, type: orquestator.console.Type, h: f32) {
+    d.scroll = std.f32.clamp(scroll, 0.0, std.f32.max(d.height(type) - h, 0.0))
+}
+
+/// Top left corner of the caret inside the editor.
+fn Draft.caret_at(d: Draft, type: orquestator.console.Type) -> (f32, f32) {
+    let row = orquestator.editor.row_of(d.rows, d.text.caret)
+    let column = d.text.column_of(d.rows[row], d.text.caret)
+    (DRAFT_PAD + column.to_f32() * type.metrics.cell_w, DRAFT_PAD + row.to_f32() * type.metrics.cell_h - d.scroll)
+}
+
+/// Scrolls just enough for the caret to be seen.
+fn Draft.reveal(mut d: Draft, type: orquestator.console.Type, h: f32) {
+    let (_, y) = d.caret_at(type)
+    let line = type.metrics.cell_h
+    if y < line { d.scroll_to(d.scroll + y - line, type, h) } else if y + line * 2.0 > h { d.scroll_to(d.scroll + y + line * 2.0 - h, type, h) }
+}
+
+fn Draft.pos_under(d: Draft, type: orquestator.console.Type, x: f32, y: f32) -> orquestator.editor.Pos {
+    let row = std.f32.max((y - DRAFT_PAD + d.scroll) / type.metrics.cell_h, 0.0).to_u64()
+    let column = std.f32.max((x - DRAFT_PAD) / type.metrics.cell_w + 0.5, 0.0).to_u64()
+    d.text.pos_at(d.rows, row, column)
+}

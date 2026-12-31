@@ -1,0 +1,17 @@
+# Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - 2026-12-30
+
+First public version, for Windows.
+
+### Added
+
+- Consoles on ConPTY in a mosaic that arranges itself, with tabs, named consoles and saved folders.
+- Dividers that move together when aligned, or one piece at a time with `Shift`.
+- Consoles that can be dragged to a window of their own and back without interrupting their program.
+- Markdown viewer and editor with live preview, minimap and protection for unsaved changes.
+- Liquid ASCII blood behind the text, ported from blood-lang.org.
+- Translucent window, English and Spanish, and windows that keep running while they are moved.

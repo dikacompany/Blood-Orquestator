@@ -1,0 +1,314 @@
+namespace orquestator.app
+
+const FLOAT_MIN_W: f32 = 520.0
+const FLOAT_MIN_H: f32 = 320.0
+/// Where the pointer holds the title bar of a window that was just taken out.
+const GRIP_X: f32 = 60.0
+const GRIP_Y: f32 = 18.0
+const OFFSET_PX: i32 = 48
+/// A press on the title bar that doesn't travel this far is just a click.
+const CARRY_START_PX: i32 = 8
+const CARRY_WAIT_MS: u64 = 5
+const DRESS_NS: u64 = 250000000
+const FADED: f32 = 0.55
+
+/// A pane on its way from one window to another, with its program still running.
+struct Cargo {
+    session: Option<orquestator.console.Session>
+    screen: Option<orquestator.console.Screen>
+    paper: Option<Paper>
+}
+
+/// A window following the pointer. `dx` and `dy` are where it was taken, in pixels.
+@derive(Copy)
+struct Carry { key: u64, dx: i32, dy: i32, from_x: i32, from_y: i32, moving: bool, faded: bool }
+
+/// A window the user is moving by its title bar or resizing by an edge.
+@derive(Copy)
+struct Grab { key: u64, grip: orquestator.win.Grip, from: orquestator.win.Frame, x: i32, y: i32, moving: bool }
+
+/// All the windows. The first is the main one, until it is closed.
+struct Fleet { hosts: Vec<Host>, carry: Option<Carry> = .None, grab: Option<Grab> = .None, next_key: u64 = 2, dressed_at: u64 = 0, dressed_for: u64 = 0, restyled: bool = false, shown: bool = true }
+
+fn Host.take_out(mut h: Host, pane: u64) -> Cargo needs { ui.WindowHost } {
+    let session: Option<orquestator.console.Session> = match h.session(pane) { .Some(i) => h.sessions.try_remove(i), .None => .None }
+    if h.model.screen(pane) is .Some(i) { h.model.screens[i].pane.release_gpu_media(mut h.window) }
+    let screen: Option<orquestator.console.Screen> = match h.model.screen(pane) { .Some(i) => h.model.screens.try_remove(i), .None => .None }
+    let paper: Option<Paper> = match h.model.paper(pane) { .Some(i) => h.model.papers.try_remove(i), .None => .None }
+    if h.grabbed == .Some(pane) { h.grabbed = .None }
+    h.model.rename = .None
+    h.model.desk.remove_pane(pane)
+    Cargo { session: move session, screen: move screen, paper: move paper }
+}
+
+/// Pane ids belong to a window, so what comes in takes a new one.
+fn Host.take_in(mut h: Host, move cargo: Cargo, spot: orquestator.layout.Spot, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    let id = h.model.desk.add_pane(.Some(spot))
+    let Cargo { session, screen, paper } = move cargo
+    if move session is .Some(s) { s.id = id; h.sessions.push(move s) }
+    if move screen is .Some(s) { s.id = id; s.set_type(h.model.type); h.model.screens.push(move s) }
+    if move paper is .Some(p) { p.id = id; p.width = 0.0; h.model.papers.push(move p) }
+    h.arrange(now)
+}
+
+fn Fleet.main(f: Fleet) -> Option<u64> {
+    for i in 0..f.hosts.len() { if !f.hosts[i].model.floating { return .Some(i) } }
+    .None
+}
+
+fn Fleet.find(f: Fleet, key: u64) -> Option<u64> {
+    for i in 0..f.hosts.len() { if f.hosts[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Gives a pane its own window. While `carried` it stays under the pointer until it is released.
+fn Fleet.detach(mut f: Fleet, from: u64, pane: u64, carried: bool, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    if f.hosts[from].model.floating || !f.hosts[from].model.desk.has(pane) { return }
+    let size = f.hosts[from].model.solved.rect_of(pane) ?? f.hosts[from].model.stage()
+    let opening = Opening {
+        key: f.next_key, title: f.hosts[from].model.name_of(pane), floating: true, mode: f.hosts[from].sibling_mode()
+        w: std.f32.max(size.w, FLOAT_MIN_W), h: std.f32.max(size.h, FLOAT_MIN_H), shell: f.hosts[from].shell.clone()
+    }
+    let host = Host.open(opening, f.hosts[from].model.saved.clone())
+    if !host.window.is_open() {
+        host.close()
+        f.hosts[from].say(f.hosts[from].model.words.window_failed.clone(), now)
+        f.hosts[from].arrange(now)
+        return
+    }
+    f.next_key += 1
+    let cargo = f.hosts[from].take_out(pane)
+    f.hosts[from].model.drag = .None
+    host.take_in(move cargo, .Edge { side: .Right }, now)
+    f.hosts[from].arrange(now)
+    f.hosts[from].refresh_documents()
+    let scale = host.model.type.metrics.scale_factor
+    let handle = host.window.host_handle()
+    let p = orquestator.win.Screens.pointer()
+    if carried {
+        let (dx, dy) = ((GRIP_X * scale).to_i32(), (GRIP_Y * scale).to_i32())
+        orquestator.win.Screens.move_to(handle, p.x - dx, p.y - dy)
+        f.carry = .Some(Carry { key: host.key, dx, dy, from_x: p.x, from_y: p.y, moving: true, faded: false })
+    } else if orquestator.win.Screens.frame(f.hosts[from].window.host_handle()) is .Some(r) {
+        orquestator.win.Screens.move_to(handle, r.x + OFFSET_PX, r.y + OFFSET_PX)
+    }
+    host.show(now)
+    host.window.set_visible(f.shown)
+    f.hosts.push(move host)
+}
+
+/// Brings the pane of a floating window back to the main one.
+fn Fleet.attach(mut f: Fleet, from: u64, spot: orquestator.layout.Spot, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    let .Some(to) = f.main() else { f.hosts[from].say(f.hosts[from].model.words.main_closed.clone(), now); return }
+    let .Some(pane) = f.hosts[from].model.desk.focus() else { return }
+    let cargo = f.hosts[from].take_out(pane)
+    f.hosts[from].open = false
+    f.hosts[to].take_in(move cargo, spot, now)
+    f.hosts[to].refresh_documents()
+    orquestator.win.Screens.raise(f.hosts[to].window.host_handle())
+}
+
+fn Fleet.start_carry(mut f: Fleet, from: u64) needs { orquestator.win.Screens } {
+    let p = orquestator.win.Screens.pointer()
+    let .Some(r) = orquestator.win.Screens.frame(f.hosts[from].window.host_handle()) else { return }
+    f.carry = .Some(Carry { key: f.hosts[from].key, dx: p.x - r.x, dy: p.y - r.y, from_x: p.x, from_y: p.y, moving: false, faded: false })
+}
+
+/// Tells the main window whether something is being held over it, and where.
+fn Fleet.hover(mut f: Fleet, p: orquestator.win.Pointer, name: str) -> bool needs { orquestator.win.Screens } {
+    let .Some(to) = f.main() else { return false }
+    let place: Option<(f32, f32)> = match orquestator.win.Screens.frame(f.hosts[to].window.host_handle()) {
+        .Some(r) => {
+            let scale = f.hosts[to].model.type.metrics.scale_factor
+            let (x, y) = ((p.x - r.x).to_f32() / scale, (p.y - r.y).to_f32() / scale)
+            if !p.ctrl && f.hosts[to].model.stage().contains(x, y) { .Some((x, y)) } else { .None }
+        }
+        .None => .None
+    }
+    if place is .Some((x, y)) {
+        f.hosts[to].model.pointer_x = x
+        f.hosts[to].model.pointer_y = y
+        f.hosts[to].model.visitor = .Some(name.clone())
+        f.hosts[to].model.dirty = true
+        return true
+    }
+    if f.hosts[to].model.visitor is .Some(_) { f.hosts[to].model.visitor = .None; f.hosts[to].model.dirty = true }
+    false
+}
+
+/// Moves the held window with the pointer, and docks it if it is released over the main one.
+fn Fleet.follow_pointer(mut f: Fleet, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, pty.PtySys, std.os.Libc, std.sys.Fs }
+{
+    let .Some(c) = f.carry else { return }
+    let .Some(i) = f.find(c.key) else { f.carry = .None; return }
+    let p = orquestator.win.Screens.pointer()
+    let handle = f.hosts[i].window.host_handle()
+    if !c.moving && (p.x - c.from_x).abs() + (p.y - c.from_y).abs() < CARRY_START_PX {
+        if !p.held { f.carry = .None }
+        return
+    }
+    if !c.moving {
+        // taken from a maximized or snapped window, it goes back to its size under the pointer.
+        if f.loosen(i, p) is .Some(now_at) { c.dx = p.x - now_at.x; c.dy = p.y - now_at.y }
+        c.moving = true
+    }
+    orquestator.win.Screens.move_to(handle, p.x - c.dx, p.y - c.dy)
+    let name = match f.hosts[i].model.desk.focus() { .Some(pane) => f.hosts[i].model.name_of(pane), .None => "" }
+    let over = f.hover(p, name)
+    if over != c.faded { orquestator.win.Placement.see_through(handle, over || f.hosts[i].model.saved.solid() < 1.0); orquestator.win.Screens.fade(handle, if over { FADED } else { 1.0 }); c.faded = over }
+    f.carry = .Some(c)
+    if p.held { return }
+    f.carry = .None
+    let spot: Option<orquestator.layout.Spot> = if over { f.landing() } else { .None }
+    let _ = f.hover(orquestator.win.Pointer { ctrl: true, ..p }, "")
+    if spot is .Some(s) { f.attach(i, s, now); return }
+    orquestator.win.Screens.fade(handle, 1.0)
+    f.snap(i, p)
+}
+
+/// Undoes maximizing or snapping when the user pulls the window away. The new place is under the
+/// pointer; `.None` when there was nothing to undo.
+fn Fleet.loosen(mut f: Fleet, i: u64, p: orquestator.win.Pointer) -> Option<orquestator.win.Frame> needs { orquestator.win.Screens, orquestator.win.Placement } {
+    let handle = f.hosts[i].window.host_handle()
+    let .Some(before) = orquestator.win.Screens.frame(handle) else { return .None }
+    let size: Option<(i32, i32)> = std.mem.replace(mut f.hosts[i].unsnapped, .None)
+    if orquestator.win.Placement.is_maximized(handle) {
+        orquestator.win.Placement.maximize(handle, false)
+        let .Some(r) = orquestator.win.Screens.frame(handle) else { return .None }
+        size = .Some((r.w, r.h))
+    }
+    let .Some((w, h)) = size else { return .None }
+    let to = orquestator.win.under_pointer(p.x, p.y, before, w, h)
+    orquestator.win.Placement.place(handle, to)
+    .Some(to)
+}
+
+/// Fits a window that was just dropped against an edge of the screen.
+fn Fleet.snap(mut f: Fleet, i: u64, p: orquestator.win.Pointer) needs { orquestator.win.Screens, orquestator.win.Placement } {
+    let handle = f.hosts[i].window.host_handle()
+    let .Some(work) = orquestator.win.Placement.work_area() else { return }
+    match orquestator.win.snap_at(p.x, p.y, work) {
+        .Some(.Maximized) => orquestator.win.Placement.maximize(handle, true)
+        .Some(.Area(to)) => {
+            if orquestator.win.Screens.frame(handle) is .Some(r) { f.hosts[i].unsnapped = .Some((r.w, r.h)) }
+            orquestator.win.Placement.place(handle, to)
+        }
+        .None => {}
+    }
+}
+
+/// Moves or resizes the window the user is holding. It happens in our own loop, one step per round,
+/// so consoles and animation go on.
+fn Fleet.follow_grab(mut f: Fleet) needs { orquestator.win.Screens, orquestator.win.Placement } {
+    for i in 0..f.hosts.len() {
+        let handle = f.hosts[i].window.host_handle()
+        let .Some(grip) = orquestator.win.Placement.grabbed(handle) else { continue }
+        let .Some(from) = orquestator.win.Screens.frame(handle) else { continue }
+        let p = orquestator.win.Screens.pointer()
+        f.grab = .Some(Grab { key: f.hosts[i].key, grip, from, x: p.x, y: p.y, moving: false })
+    }
+    let .Some(g) = f.grab else { return }
+    let .Some(i) = f.find(g.key) else { f.grab = .None; return }
+    let p = orquestator.win.Screens.pointer()
+    let far = (p.x - g.x).abs() + (p.y - g.y).abs() >= CARRY_START_PX
+    let handle = f.hosts[i].window.host_handle()
+    if !g.moving && far {
+        g.moving = true
+        if g.grip.moves() { if f.loosen(i, p) is .Some(r) { g.from = r; g.x = p.x; g.y = p.y } } else { f.hosts[i].unsnapped = .None }
+    }
+    if g.moving {
+        let (min_w, min_h) = f.hosts[i].least_size()
+        let to = g.grip.apply(g.from, p.x - g.x, p.y - g.y, min_w, min_h)
+        // only the place: another screen may be giving the window another size.
+        if g.grip.moves() { orquestator.win.Screens.move_to(handle, to.x, to.y) } else { orquestator.win.Placement.place(handle, to) }
+    }
+    if p.held { f.grab = .Some(g); return }
+    f.grab = .None
+    if g.moving && g.grip.moves() { f.snap(i, p) }
+}
+
+/// Puts each window in agreement with the settings that belong to the system.
+fn Fleet.dress(f: Fleet) needs { orquestator.win.Placement } {
+    for h in f.hosts {
+        let handle = h.window.host_handle()
+        orquestator.win.Placement.watch(handle, h.model.saved.live_move)
+        orquestator.win.Placement.see_through(handle, h.model.saved.solid() < 1.0)
+    }
+}
+
+fn Fleet.landing(f: Fleet) -> Option<orquestator.layout.Spot> {
+    match f.main() { .Some(i) => f.hosts[i].model.drop_spot(), .None => .None }
+}
+
+fn Fleet.run_errands(mut f: Fleet, now: u64)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Env }
+{
+    for i in 0..f.hosts.len() {
+        for errand in move std.mem.replace(mut f.hosts[i].model.errands, []) {
+            match move errand {
+                .Detach { pane, carried } => f.detach(i, pane, carried, now)
+                .Carry => f.start_carry(i)
+                .Return => f.attach(i, .Edge { side: .Right }, now)
+                .Console { folder } => { if f.main() is .Some(m) { f.hosts[m].open_console(folder, "", .None, now) } }
+                .Document { path } => { if f.main() is .Some(m) { f.hosts[m].open_document(path, now) } }
+            }
+        }
+    }
+}
+
+/// Settings are shared: a change in one window reaches the rest.
+fn Fleet.sync(mut f: Fleet, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+    let source: Option<u64> = .None
+    for i in 0..f.hosts.len() { if f.hosts[i].unsynced { source = .Some(i); f.hosts[i].unsynced = false } }
+    let .Some(from) = source else { return }
+    f.restyled = true
+    let saved = f.hosts[from].model.saved.clone()
+    for i in 0..f.hosts.len() {
+        if i == from { continue }
+        let resized = f.hosts[i].model.saved.font_size != saved.font_size
+        f.hosts[i].model.saved = saved.clone()
+        if f.hosts[i].model.words.code != saved.language { f.hosts[i].speak() }
+        if resized { f.hosts[i].apply_type(now) } else { f.hosts[i].arrange(now) }
+    }
+}
+
+/// A window whose console ended has nothing left to show.
+fn Fleet.close_finished(mut f: Fleet) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let i: u64 = 0
+    while i < f.hosts.len() {
+        let empty = f.hosts[i].model.floating && f.hosts[i].model.desk.focus() is .None
+        if f.hosts[i].open && !empty { i += 1; continue }
+        if f.hosts.try_remove(i) is .Some(h) { h.close() }
+    }
+}
+
+/// One round for every window. Only the first waits; Windows wakes it for the others too.
+fn Fleet.turn(mut f: Fleet)
+    needs { ui.WindowHost, orquestator.win.Desktop, orquestator.win.Screens, orquestator.win.Placement, orquestator.win.TitleBar, pty.PtySys, std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Env, orquestator.store.Settings }
+{
+    let start = std.sys.Clock.now()
+    let rest: u64 = if f.carry is .Some(_) || f.grab is .Some(_) { CARRY_WAIT_MS } else { EMPTY_WAIT_MS }
+    for h in f.hosts { rest = std.num.min(rest, h.rest_ms(start)) }
+    for h in mut f.hosts {
+        h.turn(rest)
+        rest = 0
+    }
+    let now = std.sys.Clock.now()
+    f.run_errands(now)
+    f.follow_pointer(now)
+    f.follow_grab()
+    f.sync(now)
+    // the UI library puts the backdrop back on its own when the theme, the screen or the size change.
+    if now - f.dressed_at >= DRESS_NS || f.dressed_for != f.hosts.len() || f.restyled { f.dress(); f.dressed_at = now; f.dressed_for = f.hosts.len(); f.restyled = false }
+    f.close_finished()
+}
+
+fn Fleet.close(move f: Fleet) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let Fleet { hosts, .. } = move f
+    for h in move hosts { h.close() }
+}

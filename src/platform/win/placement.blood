@@ -1,0 +1,102 @@
+namespace orquestator.win
+
+/// The part of a window the user is holding. Each flag is an edge that follows the pointer; with
+/// none of them the whole window does.
+@derive(Copy, Eq, Show)
+pub struct Grip { pub left: bool = false, pub top: bool = false, pub right: bool = false, pub bottom: bool = false }
+
+pub fn Grip.moves(g: Grip) -> bool { !g.left && !g.top && !g.right && !g.bottom }
+
+/// Windows' codes for the title bar and the eight edges and corners.
+fn grip_of(code: i32) -> Option<Grip> {
+    match code {
+        2 => .Some(Grip {})
+        10 => .Some(Grip { left: true })
+        11 => .Some(Grip { right: true })
+        12 => .Some(Grip { top: true })
+        13 => .Some(Grip { top: true, left: true })
+        14 => .Some(Grip { top: true, right: true })
+        15 => .Some(Grip { bottom: true })
+        16 => .Some(Grip { bottom: true, left: true })
+        17 => .Some(Grip { bottom: true, right: true })
+        _ => .None
+    }
+}
+
+/// Where a window goes after the pointer travelled `dx`, `dy`. The edge opposite to the one held
+/// stays still, also when the window can't get any smaller.
+pub fn Grip.apply(g: Grip, from: Frame, dx: i32, dy: i32, min_w: i32, min_h: i32) -> Frame {
+    if g.moves() { return Frame { x: from.x + dx, y: from.y + dy, ..from } }
+    let w = std.num.max(from.w + (if g.right { dx } else if g.left { -dx } else { 0 }), min_w)
+    let h = std.num.max(from.h + (if g.bottom { dy } else if g.top { -dy } else { 0 }), min_h)
+    Frame {
+        x: if g.left { from.x + from.w - w } else { from.x }
+        y: if g.top { from.y + from.h - h } else { from.y }
+        w, h
+    }
+}
+
+/// Where a window lands when it is dropped against an edge of the screen.
+@derive(Copy, Eq, Show)
+pub enum Snap { Maximized, Area(Frame) }
+
+const SNAP_PX: i32 = 2
+/// The part of each side, from its corners, that gives a quarter instead of a half.
+const CORNER_SHARE: i32 = 6
+
+pub fn snap_at(x: i32, y: i32, work: Frame) -> Option<Snap> {
+    let left = x <= work.x + SNAP_PX
+    let right = x >= work.x + work.w - 1 - SNAP_PX
+    if !left && !right { return if y <= work.y + SNAP_PX { .Some(.Maximized) } else { .None } }
+    let half = Frame { x: if left { work.x } else { work.x + work.w / 2 }, w: if left { work.w / 2 } else { work.w - work.w / 2 }, ..work }
+    if y < work.y + work.h / CORNER_SHARE { return .Some(.Area(Frame { h: work.h / 2, ..half })) }
+    if y >= work.y + work.h - work.h / CORNER_SHARE { return .Some(.Area(Frame { y: work.y + work.h / 2, h: work.h - work.h / 2, ..half })) }
+    .Some(.Area(half))
+}
+
+/// A window `w` by `h` under the pointer, held at the same proportion of its width as before.
+pub fn under_pointer(x: i32, y: i32, before: Frame, w: i32, h: i32) -> Frame {
+    let share = std.num.clamp((x - before.x).to_i64() * 1000 / std.num.max(before.w, 1).to_i64(), 0, 1000)
+    Frame { x: x - (w.to_i64() * share / 1000).to_i32(), y: std.num.max(before.y, y - 20), w, h }
+}
+
+pub extern service PlacementNative {
+    fn watch(window: Option<WindowHandle>, on: i32) = "orquestator_watch"
+    fn grabbed(window: Option<WindowHandle>) -> i32 = "orquestator_grabbed"
+    fn place(window: Option<WindowHandle>, x: i32, y: i32, w: i32, h: i32) = "orquestator_place"
+    fn work_area(mut out: [i32]) -> i32 = "orquestator_work_area"
+    fn is_maximized(window: Option<WindowHandle>) -> i32 = "orquestator_is_maximized"
+    fn maximize(window: Option<WindowHandle>, on: i32) = "orquestator_maximize"
+    fn see_through(window: Option<WindowHandle>, on: i32) = "orquestator_see_through"
+}
+
+/// Moving and resizing windows ourselves, so that nothing stops meanwhile.
+pub service Placement {
+    /// While on, presses on the title bar and the edges come to `grabbed` and not to Windows.
+    fn watch(host: u64, on: bool)
+    /// What the user just took, once.
+    fn grabbed(host: u64) -> Option<Grip>
+    fn place(host: u64, to: Frame)
+    /// The screen under the pointer, without the taskbar.
+    fn work_area() -> Option<Frame>
+    fn is_maximized(host: u64) -> bool
+    fn maximize(host: u64, on: bool)
+    /// Lets what is behind show through translucent backgrounds.
+    fn see_through(host: u64, on: bool)
+}
+
+fn flag(on: bool) -> i32 { if on { 1 } else { 0 } }
+
+pub layer Placement.Windows: Placement needs { Native, PlacementNative } {
+    fn watch(host: u64, on: bool) { PlacementNative.watch(Native.window_of(host), flag(on)) }
+    fn grabbed(host: u64) -> Option<Grip> { grip_of(PlacementNative.grabbed(Native.window_of(host))) }
+    fn place(host: u64, to: Frame) { PlacementNative.place(Native.window_of(host), to.x, to.y, to.w, to.h) }
+    fn work_area() -> Option<Frame> {
+        let out: [i32; 4] = [0; 4]
+        if PlacementNative.work_area(mut out) == 0 { return .None }
+        .Some(Frame { x: out[0], y: out[1], w: out[2], h: out[3] })
+    }
+    fn is_maximized(host: u64) -> bool { PlacementNative.is_maximized(Native.window_of(host)) != 0 }
+    fn maximize(host: u64, on: bool) { PlacementNative.maximize(Native.window_of(host), flag(on)) }
+    fn see_through(host: u64, on: bool) { PlacementNative.see_through(Native.window_of(host), flag(on)) }
+}

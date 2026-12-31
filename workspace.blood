@@ -1,0 +1,22 @@
+Workspace {
+    members: [
+        "src/layout",
+        "src/words",
+        "src/editor",
+        "src/minimap",
+        "src/fluid",
+        "src/markdown",
+        "src/store",
+        "src/theme",
+        "src/console",
+        "src/platform/win",
+        "src/app",
+    ]
+    toolchain: "0.0.28"
+    grants: [
+        Grant { via: ["ui.terminal", "http"], source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Grant { via: ["ui.terminal", "http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["ui.terminal", "http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+        Grant { via: ["ui.terminal", "tls"], source: .Blood, caps: [.Fs] }
+    ]
+}

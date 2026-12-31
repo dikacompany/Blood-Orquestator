@@ -1,0 +1,35 @@
+/// `orquestator.app`: the window. It connects the other packages and is the only one that chooses
+/// how settings, dialogs and processes really work.
+Package {
+    name: "orquestator.app"
+    version: "0.1.0"
+    entry: "orquestator.app.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "orquestator.layout" }
+        Dep { name: "orquestator.words" }
+        Dep { name: "orquestator.editor" }
+        Dep { name: "orquestator.minimap" }
+        Dep { name: "orquestator.fluid" }
+        Dep { name: "orquestator.markdown" }
+        Dep { name: "orquestator.store", caps: [.Env, .Fs] }
+        Dep { name: "orquestator.theme", allow_ffi: true }
+        Dep { name: "orquestator.console", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "orquestator.win", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+        Dep { name: "vt", source: .Blood }
+    ]
+    windows: Windows {
+        icon: "assets/icon.ico"
+        product: "Blood-Orquestator"
+        description: "Blood-Orquestator"
+        copyright: "Copyright (c) 2026 Blood-Orquestator contributors"
+    }
+    ffi: Ffi {
+        symbols: []
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+}

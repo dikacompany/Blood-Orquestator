@@ -1,0 +1,57 @@
+namespace orquestator.minimap
+
+/// Below this the box would be hard to grab.
+const MIN_BOX: f32 = 18.0
+
+/// A word or block of the document, in its own points. `ink` is the colour it has there.
+@derive(Copy, Eq, Show)
+pub struct Bar { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub ink: u32 }
+
+/// Adds a bar for each word of a piece of text that starts at `x`, with characters `advance` wide.
+pub fn add_words(mut out: Vec<Bar>, text: str, x: f32, y: f32, advance: f32, h: f32, ink: u32) {
+    let at: f32 = 0.0
+    let start: f32 = 0.0
+    let open = false
+    for i in 0..text.len() {
+        if !text.is_char_boundary(i) { continue }
+        let blank = text.byte(i) == ' '
+        if blank && open { out.push(Bar { x: x + start, y, w: at - start, h, ink }) }
+        if !blank && !open { start = at }
+        open = !blank
+        at += advance
+    }
+    if open { out.push(Bar { x: x + start, y, w: at - start, h, ink }) }
+}
+
+/// A document `whole` tall seen through a window `view` tall, drawn at `scale`. When the reduced
+/// document is still taller than the strip, the strip moves too, so both reach the end together.
+@derive(Copy, Eq, Show)
+pub struct Strip { pub whole: f32, pub view: f32, pub scroll: f32, pub scale: f32 }
+
+fn Strip.travel(s: Strip) -> f32 { std.f32.max(s.whole - s.view, 0.0) }
+
+fn Strip.progress(s: Strip) -> f32 { if s.travel() <= 0.0 { 0.0 } else { std.f32.clamp(s.scroll / s.travel(), 0.0, 1.0) } }
+
+/// How much of the reduced document is above the strip.
+pub fn Strip.offset(s: Strip) -> f32 { std.f32.max(s.whole * s.scale - s.view, 0.0) * s.progress() }
+
+pub fn Strip.box_height(s: Strip) -> f32 { std.f32.min(std.f32.max(s.view * s.scale, MIN_BOX), s.view) }
+
+/// The room the box has to move in.
+fn Strip.track(s: Strip) -> f32 { std.f32.max(std.f32.min(std.f32.max(s.whole * s.scale, s.box_height()), s.view) - s.box_height(), 0.0) }
+
+/// Top of the box that marks what is on screen.
+pub fn Strip.box_top(s: Strip) -> f32 { s.track() * s.progress() }
+
+pub fn Strip.on_box(s: Strip, y: f32) -> bool { y >= s.box_top() && y < s.box_top() + s.box_height() }
+
+/// The scroll that centres what is drawn at `y`.
+pub fn Strip.scroll_to(s: Strip, y: f32) -> f32 {
+    std.f32.clamp((y + s.offset()) / s.scale - s.view * 0.5, 0.0, s.travel())
+}
+
+/// The scroll that puts the top of the box at `top`.
+pub fn Strip.drag_to(s: Strip, top: f32) -> f32 {
+    if s.track() <= 0.0 { return 0.0 }
+    std.f32.clamp(top / s.track(), 0.0, 1.0) * s.travel()
+}

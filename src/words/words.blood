@@ -1,0 +1,223 @@
+namespace orquestator.words
+
+/// Texts that end in a name or a number leave it to whoever shows them.
+@derive(Eq)
+pub struct Words {
+    /// What the settings file keeps.
+    pub code: str
+    pub language_name: str
+    pub language: str
+    pub console: str
+    pub document: str
+    pub new_tab: str
+    pub empty_tab: str
+    pub close_tab: str
+    pub sidebar: str
+    pub tile: str
+    pub folders: str
+    pub save_focused: str
+    pub no_folders: str
+    pub open_document: str
+    pub settings: str
+    pub blood: str
+    pub live_move: str
+    pub live_move_note: str
+    pub opacity: str
+    pub open_in_tab: str
+    pub forget: str
+    pub name_field: str
+    pub rename: str
+    pub save_folder: str
+    pub bring_back: str
+    pub take_out: str
+    pub close: str
+    pub keep_loose: str
+    pub shift_hint: str
+    pub moving_one: str
+    pub tagline: str
+    pub open_folder: str
+    pub type_path: str
+    pub prompt_title: str
+    pub path_example: str
+    pub open: str
+    pub browse: str
+    pub cancel: str
+    pub pick_folder: str
+    pub pick_document: str
+    pub saved: str
+    pub already_saved: str
+    pub no_such_folder: str
+    pub console_failed: str
+    pub read_failed: str
+    pub settings_failed: str
+    pub settings_unreadable: str
+    pub settings_set_aside: str
+    pub settings_damaged: str
+    pub window_failed: str
+    pub main_closed: str
+    pub not_reading: str
+    pub link_failed: str
+    pub ended: str
+    pub ended_with: str
+    pub image: str
+    pub edit: str
+    pub preview: str
+    pub document_saved: str
+    pub save_failed: str
+    pub changed_outside: str
+    pub unsaved: str
+    pub not_text: str
+    pub note: str
+    pub tip: str
+    pub important: str
+    pub warning: str
+    pub caution: str
+}
+
+const ENGLISH: Words = Words {
+    code: "en",
+    language_name: "English",
+    language: "language",
+    console: "+ console",
+    document: "+ md",
+    new_tab: "New tab",
+    empty_tab: "new",
+    close_tab: "Close tab",
+    sidebar: "Show or hide the sidebar",
+    tile: "Arrange as a mosaic",
+    folders: "FOLDERS",
+    save_focused: "Save the folder of the active console",
+    no_folders: "Open a console and press + to save its folder.",
+    open_document: "Open a document",
+    settings: "Settings",
+    blood: "blood animation",
+    live_move: "keep running while moving",
+    live_move_note: "consoles and animation don't stop while you drag or resize the window",
+    opacity: "window opacity",
+    open_in_tab: "Open in a new tab",
+    forget: "Remove from the list",
+    name_field: "console name",
+    rename: "Change the name",
+    save_folder: "Save this folder",
+    bring_back: "Return to the main window",
+    take_out: "Open in its own window",
+    close: "Close",
+    keep_loose: "Ctrl: keep it separate",
+    shift_hint: "SHIFT: move only this one",
+    moving_one: "moving only this one",
+    tagline: "all your consoles in one window",
+    open_folder: "open a folder",
+    type_path: "type the path",
+    prompt_title: "OPEN A CONSOLE IN",
+    path_example: "C:\\path\\to\\project",
+    open: "open",
+    browse: "browse…",
+    cancel: "cancel",
+    pick_folder: "Open a console in",
+    pick_document: "Open Markdown",
+    saved: "saved",
+    already_saved: "it was already saved",
+    no_such_folder: "this folder doesn't exist",
+    console_failed: "couldn't open a console in",
+    read_failed: "couldn't read",
+    settings_failed: "couldn't save the settings",
+    settings_unreadable: "couldn't read the settings",
+    settings_set_aside: "the settings were damaged: kept as config.json.bad",
+    settings_damaged: "the settings are damaged",
+    window_failed: "couldn't open another window",
+    main_closed: "the main window is closed",
+    not_reading: "the console isn't reading: the text was dropped",
+    link_failed: "couldn't open the link",
+    ended: "ended",
+    ended_with: "ended with code",
+    image: "image",
+    edit: "Edit",
+    preview: "Back to the preview",
+    document_saved: "saved",
+    save_failed: "couldn't save",
+    changed_outside: "another program changed this file: Ctrl+S again to overwrite it",
+    unsaved: "there are unsaved changes: Ctrl+S to save, or repeat to discard them",
+    not_text: "this file isn't UTF-8, so editing it could damage it",
+    note: "Note",
+    tip: "Tip",
+    important: "Important",
+    warning: "Warning",
+    caution: "Caution",
+}
+
+const SPANISH: Words = Words {
+    code: "es",
+    language_name: "Español",
+    language: "idioma",
+    console: "+ consola",
+    document: "+ md",
+    new_tab: "Nueva pestaña",
+    empty_tab: "nueva",
+    close_tab: "Cerrar pestaña",
+    sidebar: "Mostrar u ocultar la barra lateral",
+    tile: "Ordenar en mosaico",
+    folders: "DIRECTORIOS",
+    save_focused: "Guardar el directorio de la consola activa",
+    no_folders: "Abre una consola y pulsa + para guardar su directorio.",
+    open_document: "Abrir un documento",
+    settings: "Ajustes",
+    blood: "animación de sangre",
+    live_move: "no pausar al mover",
+    live_move_note: "las consolas y la animación siguen mientras arrastras o cambias el tamaño",
+    opacity: "opacidad de la ventana",
+    open_in_tab: "Abrir en una pestaña nueva",
+    forget: "Quitar de la lista",
+    name_field: "nombre de la consola",
+    rename: "Cambiar el nombre",
+    save_folder: "Guardar este directorio",
+    bring_back: "Devolver a la ventana principal",
+    take_out: "Abrir en su propia ventana",
+    close: "Cerrar",
+    keep_loose: "Ctrl: dejar suelta",
+    shift_hint: "SHIFT: mover solo esta",
+    moving_one: "moviendo solo esta",
+    tagline: "todas tus consolas en una ventana",
+    open_folder: "abrir un directorio",
+    type_path: "escribir la ruta",
+    prompt_title: "ABRIR UNA CONSOLA EN",
+    path_example: "C:\\ruta\\del\\proyecto",
+    open: "abrir",
+    browse: "examinar…",
+    cancel: "cancelar",
+    pick_folder: "Abrir una consola en",
+    pick_document: "Abrir Markdown",
+    saved: "guardado",
+    already_saved: "ya estaba guardado",
+    no_such_folder: "no existe el directorio",
+    console_failed: "no se pudo abrir la consola en",
+    read_failed: "no se pudo leer",
+    settings_failed: "no se pudieron guardar los ajustes",
+    settings_unreadable: "no se pudieron leer los ajustes",
+    settings_set_aside: "los ajustes estaban dañados: se guardaron como config.json.bad",
+    settings_damaged: "los ajustes están dañados",
+    window_failed: "no se pudo abrir otra ventana",
+    main_closed: "la ventana principal está cerrada",
+    not_reading: "la consola no está leyendo: se descartó el texto",
+    link_failed: "no se pudo abrir el enlace",
+    ended: "terminó",
+    ended_with: "terminó con código",
+    image: "imagen",
+    edit: "Editar",
+    preview: "Volver a la vista previa",
+    document_saved: "guardado",
+    save_failed: "no se pudo guardar",
+    changed_outside: "otro programa cambió este archivo: Ctrl+S otra vez para sobrescribirlo",
+    unsaved: "hay cambios sin guardar: Ctrl+S para guardar, o repite para descartarlos",
+    not_text: "este archivo no es UTF-8: editarlo podría dañarlo",
+    note: "Nota",
+    tip: "Consejo",
+    important: "Importante",
+    warning: "Advertencia",
+    caution: "Cuidado",
+}
+
+/// English for any code it doesn't know.
+pub fn in_language(code: str) -> Words { if code == "es" { SPANISH } else { ENGLISH } }
+
+/// Every language, in the order they are offered.
+pub fn languages() -> Vec<Words> { [ENGLISH, SPANISH] }

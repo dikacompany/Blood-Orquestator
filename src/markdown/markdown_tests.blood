@@ -1,0 +1,106 @@
+namespace orquestator.markdown
+
+fn mono(text: str, look: Look) -> f32 { text.len().to_f32() * look.size * 0.5 }
+
+fn shown(p: Page) -> str {
+    let all: str = ""
+    for m in p.marks { all.push(m.text); all.push("|") }
+    all
+}
+
+test "headings, text and formatting" {
+    let d = read("# Title\n\nplain **bold** `code` [here](https://blood-lang.org)\n", Labels {})
+    assert d.len() == 2
+    assert d[0].content is .Heading { level: 1, .. }
+    let .Text(spans) = d[1].content else { assert false; return }
+    assert spans[1].strong
+    assert spans[3].code
+    assert spans[5].link == .Some("https://blood-lang.org")
+}
+
+test "lists keep their depth and markers" {
+    let d = read("1. one\n2. two\n   - inner\n- [x] done\n", Labels {})
+    assert d[0].marker == "1."
+    assert d[1].marker == "2."
+    assert d[2].list == 2
+    assert d[2].marker == "•"
+    assert d[3].marker == "[x]"
+    assert d[3].list == 1
+}
+
+test "code keeps its lines and language" {
+    let d = read("```blood\nfn main() {\n\tx\n}\n```\n", Labels {})
+    let .Code { language, lines } = d[0].content else { assert false; return }
+    assert language == "blood"
+    assert lines.len() == 3
+    assert lines[1] == "    x"
+}
+
+test "tables have a header and aligned columns" {
+    let d = read("| a | b |\n|---|--:|\n| 1 | 2 |\n| 3 |\n", Labels {})
+    let .Table { aligns, rows } = d[0].content else { assert false; return }
+    assert aligns == [Align.Left, .Right]
+    assert rows.len() == 3
+    assert rows[1].cells[1][0].text == "2"
+    assert rows[2].cells[1].is_empty()
+}
+
+test "text wraps inside the column and nothing is lost" {
+    let source = "uno dos tres cuatro cinco seis siete ocho nueve diez"
+    let p = typeset(read(source, Labels {}), 120.0, mono)
+    assert p.marks.len() > 2
+    for m in p.marks { assert m.x + m.w <= 120.5 }
+    let joined: Vec<str> = [m.text.trim() for m in p.marks]
+    assert std.text.join(joined, " ") == source
+}
+
+test "a word longer than the column is broken between characters" {
+    let p = typeset(read("ñandúñandúñandúñandúñandúñandú", Labels {}), 60.0, mono)
+    assert p.marks.len() > 1
+    assert shown(p).replace("|", "") == "ñandúñandúñandúñandúñandúñandú"
+}
+
+test "links can be found where they are drawn" {
+    let p = typeset(read("see [docs](README.md) now", Labels {}), 400.0, mono)
+    let hit = p.marks[1]
+    assert p.link_at(hit.x + 1.0, hit.y + 2.0) == .Some("README.md")
+    assert p.link_at(399.0, hit.y) is .None
+}
+
+test "GitHub alerts get a title" {
+    let d = read("> [!WARNING]\n> **careful** here\n", Labels {})
+    let .Text(spans) = d[0].content else { assert false; return }
+    assert spans[0].text == "Warning\n"
+    assert spans[1].text == "careful"
+}
+
+test "the background of inline code covers all its words" {
+    let p = typeset(read("run `blood check all` now", Labels {}), 600.0, mono)
+    let panel = p.panels[0]
+    assert panel.w == p.marks[1].w
+}
+
+test "long code lines stay inside their box" {
+    let p = typeset(read("```\nuno dos tres cuatro cinco seis siete ocho nueve_diez_once_doce_trece_catorce\ncorta\n```", Labels {}), 180.0, mono)
+    let last = p.marks[p.marks.len() - 1]
+    for m in p.marks { assert m.x + m.w <= 180.0 }
+    assert last.text == "corta"
+    assert last.y + last.h <= p.panels[0].y + p.panels[0].h
+    assert shown(p).replace("|", "").contains("catorce")
+}
+
+test "a table gives up long texts before breaking words" {
+    let p = typeset(read("| name | text |\n|---|---|\n| editor | una frase bastante larga para que tenga que partirse en varias filas |\n", Labels {}), 200.0, mono)
+    let whole = false
+    for m in p.marks { if m.text == "editor" { whole = true }; assert m.x + m.w <= 200.5 }
+    assert whole
+}
+
+test "any text can be read and laid out" (seed: u64, mut tape: std.Tape) {
+    let parts: [str; 14] = ["# ", "- ", "> ", "```\n", "|a|b|\n|-|-|\n", "**", "`", "[x](y)", "\n\n", "ñ", "\t", "word ", "1. ", "---\n"]
+    let source: str = ""
+    for _ in 0..60u64 { source.push(parts[tape.pick(14)]) }
+    let p = typeset(read(source, Labels {}), 200.0, mono)
+    assert p.height >= 0.0
+    let _ = seed
+}

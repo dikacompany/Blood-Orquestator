@@ -1,0 +1,217 @@
+namespace orquestator.app
+
+/// Long enough to type without stopping to lay the preview out, short enough to look live.
+const PREVIEW_NS: u64 = 150000000
+/// How long a second press still means "discard them".
+const DISCARD_NS: u64 = 4000000000
+
+/// Runs an edition on a draft and shows its effect: rows, caret in view and preview to follow.
+fn Host.write(mut h: Host, i: u64, now: u64, edit: (mut Draft) -> ()) needs { ui.WindowHost } {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return }
+    let b = h.model.body(r)
+    let type = h.model.type
+    let .Some(d) = std.mem.replace(mut h.model.papers[i].draft, .None) else { return }
+    let before = d.text.version()
+    edit(mut d)
+    if d.text.version() != before { d.changed_at = now }
+    h.model.papers[i].draft = .Some(move d)
+    let editor = h.model.papers[i].halves(b.w).editor
+    h.model.papers[i].lay_draft(type, editor, b.h)
+    if std.mem.replace(mut h.model.papers[i].draft, .None) is .Some(laid) {
+        laid.reveal(type, b.h)
+        h.model.papers[i].draft = .Some(move laid)
+    }
+    h.model.dirty = true
+}
+
+/// Updates the previews of the drafts once the user pauses.
+fn Host.refresh_previews(mut h: Host, now: u64) needs { ui.WindowHost } {
+    for i in 0..h.model.papers.len() {
+        let late = match h.model.papers[i].draft {
+            .Some(d) => d.shown != d.text.version() && now - d.changed_at >= PREVIEW_NS
+            .None => false
+        }
+        if !late { continue }
+        h.model.papers[i].refresh()
+        if h.model.solved.rect_of(h.model.papers[i].id) is .Some(r) {
+            let b = h.model.body(r)
+            h.model.papers[i].fit(h.window, h.model.type, b.w, b.h)
+        }
+        h.model.dirty = true
+    }
+}
+
+fn Host.toggle_edit(mut h: Host, pane: u64, now: u64) needs { std.sys.Fs } {
+    let .Some(i) = h.model.paper(pane) else { return }
+    if h.model.papers[i].draft is .None {
+        if !h.model.papers[i].edit() { h.say(h.model.words.not_text.clone(), now) }
+        return
+    }
+    if !h.may_discard(.Reading(pane), [pane], now) { return }
+    let dropped = h.model.papers[i].is_dirty()
+    h.model.papers[i].draft = .None
+    h.model.papers[i].width = 0.0
+    if dropped { h.model.papers[i].stamp = .None; let _ = h.model.papers[i].reload() }
+}
+
+fn Host.save_document(mut h: Host, pane: u64, now: u64) needs { std.sys.Fs } {
+    let .Some(i) = h.model.paper(pane) else { return }
+    if h.model.papers[i].draft is .None { return }
+    let name = std.path.file_name_in(.Windows, h.model.papers[i].path) ?? ""
+    match h.model.papers[i].save() {
+        .Done => h.say("${h.model.words.document_saved}: $name", now)
+        .Conflict => h.say(h.model.words.changed_outside.clone(), now)
+        .Failed => h.say("${h.model.words.save_failed} $name", now)
+    }
+}
+
+/// What is about to lose unsaved changes.
+@derive(Copy, Eq)
+enum Leaving { Nothing, Pane(u64), Tab(u64), Reading(u64), Link(u64), Window }
+
+/// True when leaving `panes` loses nothing. Otherwise it warns, and only trying the same thing again
+/// means yes: closing the window doesn't confirm a warning about a pane.
+fn Host.may_discard(mut h: Host, what: Leaving, panes: Vec<u64>, now: u64) -> bool {
+    let unsaved = false
+    for pane in panes { if h.model.paper(pane) is .Some(i) { if h.model.papers[i].is_dirty() { unsaved = true } } }
+    if !unsaved { return true }
+    if now < h.discard_until && h.discarding == what { h.discard_until = 0; return true }
+    h.discard_until = now + DISCARD_NS
+    h.discarding = what
+    h.say(h.model.words.unsaved.clone(), now)
+    false
+}
+
+fn step_for(code: i32, ctrl: bool) -> Option<orquestator.editor.Step> {
+    match code {
+        ui.engine.HOST_KEY_LEFT => .Some(if ctrl { .WordLeft } else { .Left })
+        ui.engine.HOST_KEY_RIGHT => .Some(if ctrl { .WordRight } else { .Right })
+        ui.engine.HOST_KEY_HOME => .Some(if ctrl { .Top } else { .LineStart })
+        ui.engine.HOST_KEY_END => .Some(if ctrl { .Bottom } else { .LineEnd })
+        _ => .None
+    }
+}
+
+/// A key in the editor. False when it isn't for it, so that the app's shortcuts still work.
+fn Host.editor_key(mut h: Host, i: u64, code: i32, mods: vt.KeyMods, now: u64) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    if mods.alt || mods.super_key { return false }
+    let (ctrl, shift) = (mods.ctrl, mods.shift)
+    if step_for(code, ctrl) is .Some(step) { h.write(i, now) { mut d => d.text.go(step, shift) }; return true }
+    let page = match h.model.solved.rect_of(h.model.papers[i].id) {
+        .Some(r) => std.f32.max(h.model.body(r).h / h.model.type.metrics.cell_h - 2.0, 1.0).to_i64()
+        .None => 1
+    }
+    let rows: i64 = match code {
+        ui.engine.HOST_KEY_UP => -1
+        ui.engine.HOST_KEY_DOWN => 1
+        ui.engine.HOST_KEY_PAGE_UP => -page
+        ui.engine.HOST_KEY_PAGE_DOWN => page
+        _ => 0
+    }
+    if rows != 0 && !ctrl { h.write(i, now) { mut d => d.text.go_rows(d.rows, rows, shift) }; return true }
+    match code {
+        ui.engine.HOST_KEY_BACKSPACE => { h.write(i, now) { mut d => d.text.erase(if ctrl { .WordLeft } else { .Left }) }; return true }
+        ui.engine.HOST_KEY_DELETE => { h.write(i, now) { mut d => d.text.erase(if ctrl { .WordRight } else { .Right }) }; return true }
+        _ => {}
+    }
+    if !ctrl {
+        match code {
+            ui.engine.HOST_KEY_ENTER => h.write(i, now) { mut d => d.text.break_line() }
+            ui.engine.HOST_KEY_TAB => h.write(i, now) { mut d => d.text.indent(shift) }
+            ui.engine.HOST_KEY_SPACE => h.write(i, now) { mut d => d.text.insert(" ") }
+            _ => return false
+        }
+        return true
+    }
+    let letter = if code >= 'A' && code <= 'Z' { code + LETTER_CASE } else { code }
+    if shift && letter != 'z' { return false }
+    match letter {
+        's' => h.save_document(h.model.papers[i].id, now)
+        'z' => h.write(i, now) { mut d => if shift { d.text.redo() } else { d.text.undo() } }
+        'y' => h.write(i, now) { mut d => d.text.redo() }
+        'a' => h.write(i, now) { mut d => d.text.select_all() }
+        'c' | 'x' => {
+            let text = match h.model.papers[i].draft { .Some(d) => d.text.selected(), .None => "" }
+            if text.is_empty() { return true }
+            let copied = h.window.clipboard_write(text.replace("\n", "\r\n"))
+            // cutting without a copy would lose the text.
+            if copied && letter == 'x' { h.write(i, now) { mut d => d.text.insert("") } }
+        }
+        'v' => { if h.window.clipboard_read() is .Some(text) { h.write(i, now) { mut d => d.text.insert(text) } } }
+        _ => return false
+    }
+    true
+}
+
+/// Characters, already composed by Windows.
+fn Host.editor_text(mut h: Host, i: u64, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost } {
+    let text = if ev.kind == ui.engine.EV_COMMIT { ui.field_ime_text(h.window.host_handle(), ev) }
+        else if ev.kind == ui.engine.EV_TEXT && ev.b >= 32 && ev.b != 127 { std.text.from_scalar(ev.b.to_u32()) }
+        else { "" }
+    if !text.is_empty() { h.write(i, now) { mut d => d.text.insert(text) } }
+}
+
+/// Scrolls the draft, and the preview along with it in proportion.
+fn Host.scroll_draft(mut h: Host, i: u64, b: orquestator.layout.Rect, by: f32) {
+    let type = h.model.type
+    let .Some(d) = std.mem.replace(mut h.model.papers[i].draft, .None) else { return }
+    d.scroll_to(d.scroll + by, type, b.h)
+    let share = d.scroll / std.f32.max(d.height(type) - b.h, 1.0)
+    h.model.papers[i].draft = .Some(move d)
+    h.model.papers[i].move_to(share * std.f32.max(h.model.papers[i].page.height + PAGE_PAD * 2.0 - b.h, 0.0), b.h)
+    h.model.dirty = true
+}
+
+/// Takes the minimap if the pointer is on it. Outside the box it jumps there first, and either way
+/// it can be dragged from then on.
+fn Host.press_map(mut h: Host, i: u64) -> bool {
+    let pane = h.model.papers[i].id
+    if !h.model.on_map(i) { return false }
+    let .Some(r) = h.model.solved.rect_of(pane) else { return false }
+    let b = h.model.body(r)
+    let y = h.model.pointer_y - b.y
+    let s = h.model.papers[i].strip(h.model.type, b.w, b.h)
+    if !s.on_box(y) { h.set_map_scroll(i, b, s.scroll_to(y)) }
+    let grip = y - h.model.papers[i].strip(h.model.type, b.w, b.h).box_top()
+    h.model.mapping = .Some(Mapping { pane, grip })
+    true
+}
+
+fn Host.drag_map(mut h: Host, held: Mapping) {
+    let .Some(i) = h.model.paper(held.pane) else { return }
+    let .Some(r) = h.model.solved.rect_of(held.pane) else { return }
+    let b = h.model.body(r)
+    let s = h.model.papers[i].strip(h.model.type, b.w, b.h)
+    h.set_map_scroll(i, b, s.drag_to(h.model.pointer_y - b.y - held.grip))
+}
+
+fn Host.set_map_scroll(mut h: Host, i: u64, b: orquestator.layout.Rect, to: f32) {
+    let now = h.model.papers[i].strip(h.model.type, b.w, b.h).scroll
+    if h.model.papers[i].draft is .Some(_) { h.scroll_draft(i, b, to - now) } else { h.model.papers[i].move_to(to, b.h) }
+    h.model.dirty = true
+}
+
+/// True over the editor half of a document.
+fn Host.on_editor(h: Host, i: u64) -> bool {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return false }
+    let b = h.model.body(r)
+    h.model.pointer_x - b.x < h.model.papers[i].halves(b.w).editor
+}
+
+@derive(Copy, Eq)
+enum Pointing { Caret, Extend, Word }
+
+fn Host.point_editor(mut h: Host, i: u64, how: Pointing, now: u64) needs { ui.WindowHost } {
+    let .Some(r) = h.model.solved.rect_of(h.model.papers[i].id) else { return }
+    let b = h.model.body(r)
+    let (x, y) = (h.model.pointer_x - b.x, h.model.pointer_y - b.y)
+    let type = h.model.type
+    h.write(i, now) { mut d =>
+        let p = d.pos_under(type, x, y)
+        match how {
+            .Word => d.text.select_word(p)
+            .Caret => d.text.place(p, false)
+            .Extend => d.text.place(p, true)
+        }
+    }
+}

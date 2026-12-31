@@ -1,0 +1,8 @@
+namespace orquestator.words
+
+test "English is the default and every language can be chosen" {
+    assert in_language("").code == "en"
+    assert in_language("fr").code == "en"
+    for w in languages() { assert in_language(w.code).language_name == w.language_name }
+    assert languages().len() == 2
+}

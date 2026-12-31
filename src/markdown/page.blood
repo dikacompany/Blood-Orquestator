@@ -1,0 +1,308 @@
+namespace orquestator.markdown
+
+const BODY_PT: f32 = 14.0
+const CODE_PT: f32 = 12.5
+const LEADING: f32 = 1.55
+const LIST_INDENT: f32 = 24.0
+const QUOTE_INDENT: f32 = 16.0
+const BLOCK_GAP: f32 = 12.0
+const TIGHT_GAP: f32 = 4.0
+const CODE_PAD: f32 = 12.0
+const CELL_PAD: f32 = 8.0
+const MIN_COLUMN: f32 = 40.0
+const HEADING_PT: [f32; 6] = [27.0, 21.0, 17.5, 15.5, 14.0, 13.0]
+
+@derive(Copy, Eq, Show)
+pub enum Face { Body, Bold, Italic, Mono }
+
+@derive(Copy, Eq, Show)
+pub enum Ink { Text, Muted, Heading, Link, Code, Keyword, Literal, Comment, Name }
+
+@derive(Copy, Eq, Show)
+pub struct Look { pub size: f32, pub face: Face, pub ink: Ink, pub strike: bool = false }
+
+@derive(Eq, Show)
+pub struct Mark { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub text: str, pub look: Look, pub link: Option<str> }
+
+@derive(Copy, Eq, Show)
+pub enum Fill { Code, Inline, Quote, Rule, Header }
+
+@derive(Copy, Eq, Show)
+pub struct Panel { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub fill: Fill }
+
+/// A laid-out document. Marks and panels are in reading order, so drawing can stop at the first one
+/// below the window.
+pub struct Page { pub marks: Vec<Mark>, pub panels: Vec<Panel>, pub height: f32 }
+
+pub fn Page.link_at(p: Page, x: f32, y: f32) -> Option<str> {
+    for m in p.marks {
+        if m.link is .Some(to) {
+            if x >= m.x && x < m.x + m.w && y >= m.y && y < m.y + m.h { return .Some(to.clone()) }
+        }
+    }
+    .None
+}
+
+fn look_of(s: Span, base: Look) -> Look {
+    Look {
+        size: if s.code { base.size * 0.92 } else { base.size }
+        face: if s.code { .Mono } else if s.strong || base.face == .Bold { .Bold } else if s.emphasis { .Italic } else { base.face }
+        ink: if s.link is .Some(_) { .Link } else if s.code { .Code } else if s.strike { .Muted } else { base.ink }
+        strike: s.strike
+    }
+}
+
+/// The next word with the spaces before it, or a line break by itself.
+fn next_word(text: str, from: u64) -> u64 {
+    let b: [u8] = text
+    if b[from] == '\n' { return from + 1 }
+    let at = from
+    while at < b.len() && b[at] == ' ' { at += 1 }
+    while at < b.len() && b[at] != ' ' && b[at] != '\n' { at += 1 }
+    at
+}
+
+fn char_end(text: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < text.len() && !text.is_char_boundary(next) { next += 1 }
+    next
+}
+
+/// Writes words from left to right inside a column, starting a new line when one doesn't fit.
+@derive(Copy)
+struct Pen { left: f32, right: f32, x: f32, y: f32, line: f32, first: u64 }
+
+fn Page.write(mut p: Page, mut pen: Pen, spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) {
+    for s in spans {
+        let look = look_of(s, base)
+        let at: u64 = 0
+        while at < s.text.len() {
+            let end = next_word(s.text, at)
+            let word = s.text[at..end].clone()
+            at = end
+            if word == "\n" { pen.x = pen.left; pen.y += pen.line; continue }
+            let shown = if pen.x == pen.left { word.trim() } else { word.clone() }
+            if shown.is_empty() { continue }
+            let w = measure(shown, look)
+            if pen.x + w <= pen.right { p.put(mut pen, shown, w, look, s); continue }
+            if pen.x > pen.left { pen.x = pen.left; pen.y += pen.line }
+            let bare = word.trim()
+            let whole = measure(bare, look)
+            if bare.is_empty() { continue }
+            if pen.x + whole <= pen.right { p.put(mut pen, bare, whole, look, s) } else { p.chop(mut pen, bare, look, s, measure) }
+        }
+    }
+}
+
+/// Breaks a word longer than the column, such as a long address.
+fn Page.chop(mut p: Page, mut pen: Pen, word: str, look: Look, s: Span, measure: (str, Look) -> f32) {
+    let start: u64 = 0
+    while start < word.len() {
+        let end = char_end(word, start)
+        while end < word.len() {
+            let next = char_end(word, end)
+            let longer = word[start..next].clone()
+            if pen.x + measure(longer, look) > pen.right { break }
+            end = next
+        }
+        let part = word[start..end].clone()
+        p.put(mut pen, part, measure(part, look), look, s)
+        start = end
+        if start < word.len() { pen.x = pen.left; pen.y += pen.line }
+    }
+}
+
+/// Joins the word to the one before it when they look the same, to draw a line in few pieces.
+fn Page.put(mut p: Page, mut pen: Pen, word: str, w: f32, look: Look, s: Span) {
+    let n = p.marks.len()
+    if n > pen.first {
+        let same = p.marks[n - 1].look == look && p.marks[n - 1].y == pen.y && p.marks[n - 1].link == s.link
+        if same && p.marks[n - 1].x + p.marks[n - 1].w == pen.x {
+            p.marks[n - 1].text.push(word)
+            p.marks[n - 1].w += w
+            if s.code { let last = p.panels.len() - 1; p.panels[last].w += w }
+            pen.x += w
+            return
+        }
+    }
+    if s.code { p.panels.push(Panel { x: pen.x, y: pen.y + pen.line * 0.12, w, h: pen.line * 0.76, fill: .Inline }) }
+    p.marks.push(Mark { x: pen.x, y: pen.y, w, h: pen.line, text: word.clone(), look, link: s.link.clone() })
+    pen.x += w
+}
+
+/// Lays spans out in a column and returns where the next thing goes.
+fn Page.flow(mut p: Page, spans: Vec<Span>, x: f32, w: f32, y: f32, base: Look, measure: (str, Look) -> f32) -> f32 {
+    let pen = Pen { left: x, right: x + w, x, y, line: base.size * LEADING, first: p.marks.len() }
+    p.write(mut pen, spans, base, measure)
+    pen.y + pen.line
+}
+
+fn tone_ink(t: syntax.Tone) -> Ink {
+    match t {
+        .Keyword | .Operator => .Keyword
+        .StringLit | .Number | .Constant | .Addition => .Literal
+        .Comment | .Info | .Punctuation => .Comment
+        .Type | .Function | .Deletion => .Name
+        .Plain | .Space | .Property | .Parameter | .Variable => .Text
+    }
+}
+
+/// Long lines continue below instead of leaving the box.
+fn Page.code(mut p: Page, language: str, lines: Vec<str>, x: f32, w: f32, y: f32, measure: (str, Look) -> f32) -> f32 {
+    let line_h = CODE_PT * 1.5f32
+    let slot = p.panels.len()
+    p.panels.push(Panel { x, y, w, h: 0.0, fill: .Code })
+    let lexer = syntax.start(language)
+    let runs: Vec<syntax.Span> = []
+    let left = x + CODE_PAD
+    let right = std.f32.max(x + w - CODE_PAD, left + CODE_PT)
+    let advance = measure("0", Look { size: CODE_PT, face: .Mono, ink: .Text })
+    let top = y + CODE_PAD
+    for i in 0..lines.len() {
+        syntax.lex_line(mut lexer, lines[i], mut runs)
+        let at = left
+        for r in runs {
+            let look = Look { size: CODE_PT, face: .Mono, ink: tone_ink(r.tone) }
+            let start = r.start
+            while start < r.end {
+                let end = r.end
+                let text = lines[i][start..end].clone()
+                let tw = if std.text.is_ascii(text) { advance * text.len().to_f32() } else { measure(text, look) }
+                if at + tw > right + 0.5 {
+                    if at > left && r.end - r.start < 12 { at = left; top += line_h; continue }
+                    end = start
+                    tw = 0.0
+                    while end < r.end {
+                        let next = char_end(lines[i], end)
+                        let one = lines[i][end..next].clone()
+                        let cw = if std.text.is_ascii(one) { advance } else { measure(one, look) }
+                        if at + tw + cw > right && (end > start || at > left) { break }
+                        tw += cw
+                        end = next
+                    }
+                    if end == start { at = left; top += line_h; continue }
+                    text = lines[i][start..end].clone()
+                }
+                if r.tone != .Space {
+                    p.marks.push(Mark { x: at, y: top, w: tw, h: line_h, text: move text, look, link: .None })
+                }
+                at += tw
+                start = end
+            }
+        }
+        top += line_h
+    }
+    p.panels[slot].h = top + CODE_PAD - y
+    y + p.panels[slot].h
+}
+
+fn natural_width(spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) -> f32 {
+    let w: f32 = 0.0
+    for s in spans { w += measure(s.text, look_of(s, base)) }
+    w
+}
+
+/// The widest word, which is as narrow as a column can be without breaking it.
+fn word_width(spans: Vec<Span>, base: Look, measure: (str, Look) -> f32) -> f32 {
+    let most: f32 = 0.0
+    for s in spans {
+        let look = look_of(s, base)
+        for word in s.text.split(" ") { most = std.f32.max(most, measure(word, look)) }
+    }
+    most
+}
+
+fn sum(widths: Vec<f32>) -> f32 {
+    let total: f32 = 0.0
+    for w in widths { total += w }
+    total
+}
+
+/// Columns take the width they want. When they don't fit, the ones with long texts give way first,
+/// and words only break if there is no room even for that.
+fn column_widths(rows: Vec<Row>, columns: u64, w: f32, base: Look, measure: (str, Look) -> f32) -> Vec<f32> {
+    let want = Vec.filled<f32>(columns, MIN_COLUMN)
+    let least = Vec.filled<f32>(columns, MIN_COLUMN)
+    for r in rows {
+        for i in 0..std.num.min(columns, r.cells.len()) {
+            want[i] = std.f32.max(want[i], natural_width(r.cells[i], base, measure) + CELL_PAD * 2.0 + 1.0)
+            least[i] = std.f32.max(least[i], word_width(r.cells[i], base, measure) + CELL_PAD * 2.0 + 1.0)
+        }
+    }
+    let (wanted, needed) = (sum(want), sum(least))
+    if wanted <= w { return want }
+    if needed >= w { return [c * w / needed for c in least] }
+    let share = (w - needed) / (wanted - needed)
+    [least[i] + (want[i] - least[i]) * share for i in 0..columns]
+}
+
+fn Page.table(mut p: Page, aligns: Vec<Align>, rows: Vec<Row>, x: f32, w: f32, top: f32, measure: (str, Look) -> f32) -> f32 {
+    let body = Look { size: BODY_PT - 1.0f32, face: .Body, ink: .Text }
+    let head = Look { face: .Bold, ink: .Heading, ..body }
+    let widths = column_widths(rows, aligns.len(), w, head, measure)
+    let total: f32 = 0.0
+    for c in widths { total += c }
+    let y = top
+    for i in 0..rows.len() {
+        let base = if i == 0 { head } else { body }
+        let slot = p.panels.len()
+        if i == 0 { p.panels.push(Panel { x, y, w: total, h: 0.0, fill: .Header }) }
+        let bottom = y
+        let left = x
+        for c in 0..aligns.len() {
+            let inner = std.f32.max(widths[c] - CELL_PAD * 2.0, 1.0)
+            let spare = inner - natural_width(rows[i].cells[c], base, measure)
+            let shift = if spare <= 0.0 { 0.0 } else {
+                match aligns[c] { .Left => 0.0, .Center => spare * 0.5, .Right => spare }
+            }
+            let end = p.flow(rows[i].cells[c], left + CELL_PAD + shift, inner - shift, y + CELL_PAD * 0.5, base, measure)
+            bottom = std.f32.max(bottom, end + CELL_PAD * 0.5)
+            left += widths[c]
+        }
+        if i == 0 { p.panels[slot].h = bottom - y }
+        y = bottom
+        p.panels.push(Panel { x, y, w: total, h: 1.0, fill: .Rule })
+        y += 1.0
+    }
+    y
+}
+
+/// Lays `pieces` out in a column `width` wide. `measure` gives the width of a text in points.
+pub fn typeset(pieces: Vec<Piece>, width: f32, measure: (str, Look) -> f32) -> Page {
+    let p = Page { marks: [], panels: [], height: 0.0 }
+    let y: f32 = 0.0
+    for i in 0..pieces.len() {
+        let piece: view Piece = pieces[i]
+        let quote = piece.quote.to_f32() * QUOTE_INDENT
+        let x = quote + piece.list.to_f32() * LIST_INDENT
+        let w = std.f32.max(width - x, MIN_COLUMN)
+        if i > 0 { y += if piece.tight && pieces[i - 1].list > 0 { TIGHT_GAP } else { BLOCK_GAP } }
+        let top = y
+        let base = Look { size: BODY_PT, face: .Body, ink: if piece.quote > 0 { .Muted } else { .Text } }
+        if !piece.marker.is_empty() {
+            let mw = measure(piece.marker, base)
+            p.marks.push(Mark {
+                x: std.f32.max(x - mw - 7.0f32, quote), y, w: mw, h: BODY_PT * LEADING
+                text: piece.marker.clone(), look: Look { ink: .Name, ..base }, link: .None
+            })
+        }
+        match piece.content {
+            .Heading { level, spans } => {
+                let rank = std.num.clamp(level, 1, 6)
+                if i > 0 { y += BLOCK_GAP * 0.7 }
+                y = p.flow(spans, x, w, y, Look { size: HEADING_PT[rank - 1], face: .Bold, ink: .Heading }, measure)
+                if rank <= 2 { p.panels.push(Panel { x, y: y + 3.0, w, h: 1.0, fill: .Rule }); y += 5.0 }
+            }
+            .Text(spans) => y = p.flow(spans, x, w, y, base, measure)
+            .Code { language, lines } => y = p.code(language, lines, x, w, y, measure)
+            .Table { aligns, rows } => y = p.table(aligns, rows, x, w, y, measure)
+            .Rule => { p.panels.push(Panel { x, y: y + 4.0, w, h: 1.0, fill: .Rule }); y += 9.0 }
+        }
+        for q in 0..piece.quote {
+            let from = if i > 0 && pieces[i - 1].quote > q { top - BLOCK_GAP } else { top }
+            p.panels.push(Panel { x: q.to_f32() * QUOTE_INDENT, y: from, w: 3.0, h: y - from, fill: .Quote })
+        }
+    }
+    p.height = y
+    p
+}
