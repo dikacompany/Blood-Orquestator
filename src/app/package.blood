@@ -2,7 +2,7 @@
 /// how settings, dialogs and processes really work.
 Package {
     name: "orquestator.app"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "orquestator.app.main"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [

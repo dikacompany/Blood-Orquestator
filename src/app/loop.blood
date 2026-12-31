@@ -108,7 +108,13 @@ fn Host.explain(mut h: Host, now: u64) {
 
 fn Host.on_screen(h: Host, i: u64) -> bool { h.model.solved.rect_of(h.model.screens[i].id) is .Some(_) }
 
+/// Tells the scene the time. Without it nothing in it moves, not even what the wheel scrolls.
+fn Host.tick(mut h: Host, now: u64) needs { ui.WindowHost } {
+    h.scene.input_with(mut h.model, .Tick { now_ns: now }, draw, on)
+}
+
 fn Host.show(mut h: Host, now: u64) needs { ui.WindowHost } {
+    h.tick(now)
     let changed = h.model.dirty
     for i in 0..h.model.screens.len() {
         if !h.on_screen(i) { continue }
@@ -124,6 +130,7 @@ fn Host.show(mut h: Host, now: u64) needs { ui.WindowHost } {
     let kind = h.scene.step_host_with(h.model, mut h.window, draw)
     if !(kind is .Idle) || h.window.has_pending_submit() { let _ = h.window.present(mut h.scene, kind, h.scene.wants_frame()) }
     for i in 0..h.model.screens.len() { if h.on_screen(i) { h.model.screens[i].pane.mark_presented() } }
+    h.measure_tasks()
     let _ = h.window.flush_a11y()
 }
 

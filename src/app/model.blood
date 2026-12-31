@@ -28,6 +28,10 @@ pub enum Msg {
     PickShell(orquestator.console.Shell), PickPromptShell(orquestator.console.Shell)
 }
 
+/// How much of the to-do list is on screen, in points.
+@derive(Copy, Eq)
+struct TaskBar { whole: f32 = 0.0, view: f32 = 0.0, scroll: f32 = 0.0 }
+
 pub enum Input { Do(Msg), PathTyped(str), NameTyped(str), TaskTyped(str), ProjectTyped(str) }
 
 /// What one window can't do alone. `fleet.blood` carries it out.
@@ -96,6 +100,7 @@ struct Model {
     tasks: orquestator.store.Tasks = orquestator.store.Tasks {}
     /// The to-do list is on screen instead of the panes.
     tasks_open: bool = false
+    tasks_bar: TaskBar = TaskBar {}
     new_task: str = ""
     new_project: str = ""
     /// Where new tasks go: 0 is outside every project.

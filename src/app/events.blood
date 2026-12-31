@@ -329,6 +329,7 @@ fn Host.on_key(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.Window
 fn Host.on_event(mut h: Host, ev: ui.engine.HostEvent, now: u64)
     needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs }
 {
+    h.tick(now)
     if ev.kind is ui.engine.EV_MOVE | ui.engine.EV_DOWN | ui.engine.EV_UP {
         h.model.pointer_x = points(ev.a)
         h.model.pointer_y = points(ev.b)

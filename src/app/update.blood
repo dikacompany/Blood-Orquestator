@@ -2,7 +2,7 @@
 namespace orquestator.app
 
 /// The same as in `package.blood`; `tools/release.ps1` checks it.
-const VERSION: str = "0.2.0"
+const VERSION: str = "0.3.0"
 const REPOSITORY: str = "dikacompany/Blood-Orquestator"
 const FIRST_CHECK_NS: u64 = 3000000000
 const CHECK_AGAIN_NS: u64 = 21600000000000
