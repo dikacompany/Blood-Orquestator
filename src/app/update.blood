@@ -1,0 +1,188 @@
+/// Finds new versions on GitHub and, if the user agrees, puts the new program in place of this one.
+namespace orquestator.app
+
+/// The same as in `package.blood`; `tools/release.ps1` checks it.
+const VERSION: str = "0.2.0"
+const REPOSITORY: str = "dikacompany/Blood-Orquestator"
+const FIRST_CHECK_NS: u64 = 3000000000
+const CHECK_AGAIN_NS: u64 = 21600000000000
+const MAX_ANSWER: u64 = 1048576
+const MAX_PROGRAM: u64 = 67108864
+
+/// What GitHub says about a release; the rest of its answer is ignored.
+@derive(std.Json)
+struct Published { tag_name: str, assets: Vec<Asset> = [] }
+
+@derive(std.Json)
+struct Asset { name: str, size: u64, browser_download_url: str, digest: Option<str> = .None }
+
+/// A newer version, and the program to download.
+@derive(Eq, Show)
+struct Release { version: str, url: str, size: u64, sha256: str }
+
+/// What the update card shows.
+@derive(Eq, Show)
+enum Update { None, Offered(Release), Accepted(Release), Downloading(Release), Ready(str), Restarting(str) }
+
+/// `v1.2.3` or `1.2.3`. Anything else, like a test version, isn't offered.
+fn numbers_of(version: str) -> Option<(u64, u64, u64)> {
+    let parts = (if version.starts_with("v") { version[1..].clone() } else { version.clone() }).split(".")
+    if parts.len() != 3 { return .None }
+    let n: Vec<u64> = []
+    for p in parts { n.push(std.num.parse_u64(p) catch { std.Malformed { .. } | std.Overflow => { return .None } }) }
+    .Some((n[0], n[1], n[2]))
+}
+
+fn is_newer(version: str, than: str) -> bool {
+    let .Some((a, b, c)) = numbers_of(version) else { return false }
+    let .Some((x, y, z)) = numbers_of(than) else { return false }
+    a > x || (a == x && (b > y || (b == y && c > z)))
+}
+
+/// The release in an answer from GitHub, if it is newer than `current` and brings a program we can check.
+fn read_release(answer: str, current: str) -> Option<Release> {
+    let found = std.json.decode<Published>(answer) catch { std.json.Bad { .. } => { return .None } }
+    if !is_newer(found.tag_name, current) { return .None }
+    let version = if found.tag_name.starts_with("v") { found.tag_name[1..].clone() } else { found.tag_name.clone() }
+    for a in found.assets {
+        if a.name != "blood-orquestator-$version-windows-x86_64.exe" { continue }
+        let digest = a.digest ?? ""
+        let ours = a.browser_download_url.starts_with("https://github.com/$REPOSITORY/releases/download/")
+        if !ours || !digest.starts_with("sha256:") || a.size == 0 || a.size > MAX_PROGRAM { return .None }
+        return .Some(Release { version, url: a.browser_download_url.clone(), size: a.size, sha256: digest[7..].clone() })
+    }
+    .None
+}
+
+fn Release.matches(r: Release, program: [u8]) -> bool {
+    if program.len != r.size { return false }
+    let sum = std.crypto.sha256(program)
+    std.enc.hex_str(sum) == std.text.ascii_lower_str(r.sha256)
+}
+
+/// Windows doesn't let a running program be written over, but does let it be renamed. If anything
+/// fails, the old one goes back to its place.
+fn install(path: str, program: [u8]) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    let (fresh, old) = ("$path.update", "$path.old")
+    try {
+        std.sys.Fs.write_atomic(fresh, program)?
+        if std.sys.Fs.exists(old)? { std.sys.Fs.remove(old)? }
+        std.sys.Fs.rename(path, old)?
+    } catch { std.sys.IoError { .. } => { clean(fresh); return false } }
+    try { std.sys.Fs.rename(fresh, path)?; true } catch {
+        std.sys.IoError { .. } => {
+            let _ = try { std.sys.Fs.rename(old, path)?; true } catch { std.sys.IoError { .. } => false }
+            clean(fresh)
+            false
+        }
+    }
+}
+
+/// It may not be there, or still be running; the next time will do.
+fn clean(path: str) needs { std.sys.Fs } { let _ = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false } }
+
+/// Follows the updates for the whole program. The main window shows them.
+@derive(Copy)
+struct Updater {
+    check_at: u64
+    checking: bool = false
+    /// A new version is already in place, waiting for the next start.
+    installed: bool = false
+}
+
+fn Updater.start(now: u64) -> Updater { Updater { check_at: now + FIRST_CHECK_NS } }
+
+fn Updater.turn(mut u: Updater, mut f: Fleet, now: u64)
+    needs { orquestator.win.Web, orquestator.win.Desktop, std.sys.Fs }
+{
+    let .Some(i) = f.main() else { return }
+    if u.checking {
+        match move orquestator.win.Web.poll() {
+            .Working => {}
+            // without a network there is nothing to tell: it tries again later.
+            .Failed => u.checking = false
+            .Done(answer) => {
+                u.checking = false
+                if read_release(std.text.from_utf8_lossy(answer), VERSION) is .Some(r) {
+                    if r.version != f.hosts[i].model.saved.skipped { f.hosts[i].offer(.Offered(r)) }
+                }
+            }
+        }
+        return
+    }
+    match f.hosts[i].model.update.clone() {
+        .None => {
+            if u.installed || now < u.check_at || !f.hosts[i].model.saved.updates { return }
+            u.check_at = now + CHECK_AGAIN_NS
+            // what the previous update left behind, which was still running back then.
+            clean("${orquestator.win.Desktop.program()}.old")
+            u.checking = orquestator.win.Web.get("https://api.github.com/repos/$REPOSITORY/releases/latest", MAX_ANSWER)
+        }
+        .Accepted(r) => {
+            if orquestator.win.Web.get(r.url, r.size) { f.hosts[i].offer(.Downloading(r)) } else { f.hosts[i].give_up(r, now) }
+        }
+        .Downloading(r) => match move orquestator.win.Web.poll() {
+            .Working => {}
+            .Failed => f.hosts[i].give_up(r, now)
+            .Done(program) => {
+                if r.matches(program) && install(orquestator.win.Desktop.program(), program) { u.installed = true; f.hosts[i].offer(.Ready(r.version)) } else { f.hosts[i].give_up(r, now) }
+            }
+        }
+        .Restarting(version) => f.restart(i, version, now)
+        .Offered(_) | .Ready(_) => {}
+    }
+}
+
+fn Host.offer(mut h: Host, update: Update) { h.model.update = update.clone(); h.model.dirty = true }
+
+fn Host.give_up(mut h: Host, r: Release, now: u64) {
+    h.offer(.Offered(r.clone()))
+    h.say(h.model.words.update_failed.clone(), now)
+}
+
+/// Opens the new version and closes this one, unless a document would lose changes.
+fn Fleet.restart(mut f: Fleet, main: u64, version: str, now: u64) needs { orquestator.win.Desktop } {
+    let unsaved = false
+    for h in f.hosts { for p in h.model.papers { if p.is_dirty() { unsaved = true } } }
+    if unsaved || !orquestator.win.Desktop.relaunch() {
+        f.hosts[main].offer(.Ready(version.clone()))
+        f.hosts[main].say(if unsaved { f.hosts[main].model.words.update_unsaved.clone() } else { f.hosts[main].model.words.update_failed.clone() }, now)
+        return
+    }
+    for h in mut f.hosts { h.open = false }
+}
+
+const UPDATE_W: f32 = 330.0
+
+fn update_card() -> ui.Id { ui.key("root").child("update_place").child("update_card") }
+
+fn draw_update(m: Model, mut v: ui.View<Input>) {
+    let (title, note) = match m.update {
+        .None => return
+        .Offered(r) => ("${m.words.update_found} ${r.version}", m.words.update_note.clone())
+        .Accepted(r) | .Downloading(r) => ("${m.words.update_loading} ${r.version}…", "")
+        .Ready(version) | .Restarting(version) => ("${m.words.update_ready} $version", m.words.update_restart_note.clone())
+    }
+    v.col("update_place", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0) }) { mut v =>
+        let card = styled(mut v, ui.Style { pad: ui.Insets.xy(16.0, 14.0), border: .Some(orquestator.theme.color(orquestator.theme.RED)), border_w: 1.0, overlay: true, ..orquestator.theme.fill(orquestator.theme.SURFACE) })
+        v.col("update_card", ui.Box { w: .Fixed { pt: UPDATE_W }, gap: 12.0, style: card }) { mut v =>
+            v.text("title", title, styled(mut v, orquestator.theme.text(orquestator.theme.INK, 12.5)))
+            if !note.is_empty() { v.text_box("note", note, .Fill, .Hug, styled(mut v, ui.Style { text_trim: .None, ..orquestator.theme.text(orquestator.theme.INK_MUTED, 10.5) })) }
+            let main = styled(mut v, orquestator.theme.button(orquestator.theme.RED, orquestator.theme.INK))
+            let quiet = styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK))
+            if m.update is .Offered(_) {
+                v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+                    v.button_styled("update", m.words.update_now, main, .Do(.AcceptUpdate))
+                    v.button_styled("skip", m.words.update_skip, quiet, .Do(.SkipUpdate))
+                }
+            }
+            if m.update is .Ready(_) {
+                v.row("buttons", ui.Box { gap: 10.0 }) { mut v =>
+                    v.button_styled("restart", m.words.update_restart, main, .Do(.RestartNow))
+                    v.button_styled("later", m.words.update_later, quiet, .Do(.RestartLater))
+                }
+            }
+        }
+    }
+}

@@ -6,6 +6,10 @@ pub extern service ShellNative {
     fn pick(folders: i32, title: [u8], from: [u8], mut out: [u8]) -> u64 = "orquestator_pick"
     fn browse(address: [u8]) -> i32 = "orquestator_browse"
     fn reveal(path: [u8]) -> i32 = "orquestator_reveal"
+    fn elevate(arguments: [u8]) -> i32 = "orquestator_elevate"
+    fn program(mut out: [u8]) -> u64 = "orquestator_program"
+    fn relaunch() -> i32 = "orquestator_relaunch"
+    fn is_elevated() -> i32 = "orquestator_is_elevated"
 }
 
 @derive(Copy, Eq, Show)
@@ -19,6 +23,13 @@ pub service Desktop {
     fn browse(address: str) -> bool
     /// Shows a file in the Explorer without opening it.
     fn reveal(path: str) -> bool
+    /// Opens this program again as administrator. False when the user refuses.
+    fn elevate(arguments: str) -> bool
+    fn is_elevated() -> bool
+    /// The path of this program.
+    fn program() -> str
+    /// Opens the file at that path, which may be a newer version by now.
+    fn relaunch() -> bool
 }
 
 /// Anything else could run a program, and addresses come from documents and from console output.
@@ -36,4 +47,12 @@ pub layer Desktop.Windows: Desktop needs { ShellNative } {
     }
     fn browse(address: str) -> bool { is_web_address(address) && ShellNative.browse(address) != 0 }
     fn reveal(path: str) -> bool { ShellNative.reveal(path) != 0 }
+    fn elevate(arguments: str) -> bool { ShellNative.elevate(arguments) != 0 }
+    fn program() -> str {
+        let out = Vec.filled<u8>(MAX_PATH_BYTES, 0)
+        let len = ShellNative.program(mut out.slice_mut(0, MAX_PATH_BYTES))
+        std.text.from_utf8_lossy(out.view_of()[0..len])
+    }
+    fn relaunch() -> bool { ShellNative.relaunch() != 0 }
+    fn is_elevated() -> bool { ShellNative.is_elevated() != 0 }
 }

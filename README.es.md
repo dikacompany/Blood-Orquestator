@@ -83,10 +83,12 @@ blood-orquestator.exe C:\proyecto C:\otro notas.md  # abre cada uno en un panel
 | Nombrar una consola | Doble clic en su cabecera, o `✎`. Si su directorio está guardado, también cambia en la lista |
 | Soltar una consola | Arrastra su cabecera fuera de la zona de paneles, por ejemplo hacia la barra de pestañas, o pulsa `⇱` |
 | Devolverla | Arrastra su ventana sobre la principal, o pulsa `⇲`. Con `Ctrl` se queda suelta |
-| Editar un Markdown | `✎` en su cabecera o `Ctrl+E`; otra vez para volver a la vista previa. `●` indica cambios sin guardar |
+| Editar un Markdown | `✎` en su cabecera o `Ctrl+E`; otra vez para volver a la vista previa. `●` indica cambios sin guardar, y **guardar** o `Ctrl+S` los guarda |
 | Abrir un Markdown | Suéltalo sobre la ventana desde el Explorador, pulsa **+ md** o haz clic en él en la barra lateral. Una carpeta soltada abre una consola en ella |
 | Recorrer un documento | Pulsa o arrastra el minimapa, o usa la rueda |
-| Copiar y pegar | `Ctrl+C` con texto seleccionado y `Ctrl+V`, o clic derecho |
+| Copiar y pegar | `Ctrl+C` con texto seleccionado y `Ctrl+V`, o clic derecho. `Ctrl+A` selecciona todo lo de la consola |
+| Llevar una lista de tareas | La pestaña **tareas**, siempre la primera. Haz clic en una tarea para completarla y márcala *urgente* para ponerla arriba. Crea proyectos para agruparlas y haz clic en uno para añadirle tareas. Las consolas siguen detrás |
+| Abrir una consola como administrador | **+ consola**, escribe la ruta y pulsa *como administrador*. Se abre en otra ventana, marcada `ADMIN` |
 
 <details>
 <summary><b>Atajos de teclado</b></summary>
@@ -104,6 +106,8 @@ blood-orquestator.exe C:\proyecto C:\otro notas.md  # abre cada uno en un panel
 | `Ctrl+Shift+W` | Cerrar el panel |
 | `Ctrl+Shift+←` / `Ctrl+Shift+→` | Panel anterior / siguiente |
 | `Ctrl+Shift+T`, `Ctrl+Tab` | Nueva pestaña, cambiar de pestaña |
+| `Ctrl+A` | Seleccionar todo el texto de la consola o del documento |
+| `Ctrl+Shift+K` | Mostrar u ocultar las tareas |
 | `Ctrl+Shift+F` | Buscar en la consola |
 | `Ctrl+Shift+B` / `Ctrl+Shift+L` | Mostrar u ocultar la sangre / la barra lateral |
 | `Ctrl+,` | Ajustes |
@@ -128,10 +132,13 @@ La tuerca al pie de la barra lateral, o `Ctrl+,`:
 | Idioma | Inglés o español |
 | Consolas nuevas con | `cmd`, PowerShell o PowerShell 7: las que tengas en tu equipo. También puedes elegir al abrir una consola, y cada carpeta guardada recuerda la suya |
 | Animación de sangre | Enciende o apaga el fondo |
+| Animación sin foco | Fotogramas por segundo de la sangre mientras usas otra ventana, de 0 (en pausa) a 24. Por defecto, 8 |
 | No pausar al mover | El programa mueve sus propias ventanas, porque Windows lo pausa mientras las arrastras. Al soltar una ventana en un borde de la pantalla se sigue acoplando: arriba maximiza, a los lados ocupa la mitad y en las esquinas un cuarto. Apágalo para recuperar el acople de Windows, con su vista previa y sus diseños |
 | Opacidad de la ventana | Del 70 % al 100 %. Por defecto, 98 %. Solo los fondos se vuelven translúcidos |
+| Administrador | Abre otra ventana como administrador, y con ella todas sus consolas. Esta se queda como está |
+| Buscar actualizaciones | Pregunta a GitHub si hay una versión nueva al abrir el programa y cada 6 horas. Tú eliges actualizar u omitir esa versión. La descarga se comprueba con su SHA-256, y la versión nueva empieza la próxima vez que abras el programa. Apagado, el programa nunca contacta con GitHub por su cuenta |
 
-Los ajustes están en `%APPDATA%\Blood-Orquestator\config.json`. Para `cmd` se usa el programa de la
+Los ajustes están en `%APPDATA%\Blood-Orquestator\config.json`, y las tareas al lado, en `tasks.json`. Para `cmd` se usa el programa de la
 variable `COMSPEC`, normalmente `cmd.exe`.
 
 ## Rendimiento
@@ -201,6 +208,9 @@ cambió (ambos en inglés).
   inglés.
 - La vista previa de Markdown muestra las imágenes de tu disco, pero no las de internet, para que abrir
   un documento nunca contacte con nadie; esas se abren con un clic. No admite SVG y los GIF no se mueven.
+- Windows no deja que una consola sea de administrador dentro de una ventana que no lo es, así que van en
+  otra. En esa ventana no se pueden soltar archivos desde el Explorador.
+- `Ctrl+A` ya no llega al programa de la consola; `Inicio` suele hacer lo mismo ahí.
 - En la vista previa no se puede seleccionar texto; en el editor sí.
 - Solo se editan archivos UTF-8 de hasta 4 MB. El editor no tiene búsqueda.
 - Las consolas abiertas no se restauran al volver a abrir el programa.

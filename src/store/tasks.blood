@@ -1,0 +1,74 @@
+namespace orquestator.store
+
+@derive(std.Json, Eq, Show)
+pub struct Project { pub id: u64, pub name: str }
+
+/// `project` is 0 for a task outside every project.
+@derive(std.Json, Eq, Show)
+pub struct Task { pub id: u64, pub text: str, pub done: bool = false, pub urgent: bool = false, pub project: u64 = 0 }
+
+/// The to-do list, in the order things were added.
+@derive(std.Json, Eq, Show)
+pub struct Tasks { pub items: Vec<Task> = [], pub projects: Vec<Project> = [] }
+
+@derive(Copy, Eq, Show)
+pub enum TaskChange { Done(u64), Urgent(u64), Remove(u64), ClearDone, RemoveProject(u64) }
+
+/// False when there is nothing to add.
+pub fn Tasks.add(mut t: Tasks, text: str, project: u64) -> bool {
+    let clean = text.trim()
+    if clean.is_empty() { return false }
+    let id: u64 = 1
+    for task in t.items { if task.id >= id { id = task.id + 1 } }
+    t.items.push(Task { id, text: clean.clone(), project: if t.has_project(project) { project } else { 0 } })
+    true
+}
+
+pub fn Tasks.has_project(t: Tasks, id: u64) -> bool {
+    for p in t.projects { if p.id == id { return true } }
+    false
+}
+
+/// The id of the project with that name, new or not. None when the name is empty.
+pub fn Tasks.add_project(mut t: Tasks, name: str) -> Option<u64> {
+    let clean = name.trim()
+    if clean.is_empty() { return .None }
+    let id: u64 = 1
+    for p in t.projects {
+        if p.name == clean { return .Some(p.id) }
+        if p.id >= id { id = p.id + 1 }
+    }
+    t.projects.push(Project { id, name: clean.clone() })
+    .Some(id)
+}
+
+/// Tasks go by their id, because another window may have changed the list meanwhile.
+pub fn Tasks.apply(mut t: Tasks, change: TaskChange) {
+    match change {
+        .Done(id) => { for task in mut t.items { if task.id == id { task.done = !task.done } } }
+        .Urgent(id) => { for task in mut t.items { if task.id == id { task.urgent = !task.urgent } } }
+        .Remove(id) => t.items = [task.clone() for task in t.items if task.id != id]
+        .ClearDone => t.items = [task.clone() for task in t.items if !task.done]
+        // its tasks stay, outside every project.
+        .RemoveProject(id) => {
+            t.projects = [p.clone() for p in t.projects if p.id != id]
+            for task in mut t.items { if task.project == id { task.project = 0 } }
+        }
+    }
+}
+
+pub fn Tasks.pending(t: Tasks) -> u64 {
+    let n: u64 = 0
+    for task in t.items { if !task.done { n += 1 } }
+    n
+}
+
+fn Task.rank(t: Task) -> u64 { if t.done { 2 } else if t.urgent { 0 } else { 1 } }
+
+/// The tasks of a project as they are shown: urgent ones first and finished ones last.
+/// With 0, those outside every project.
+pub fn Tasks.within(t: Tasks, project: u64) -> Vec<Task> {
+    let out: Vec<Task> = []
+    for rank in 0..3u64 { for task in t.items { if task.rank() == rank && (if t.has_project(task.project) { task.project } else { 0 }) == project { out.push(task.clone()) } } }
+    out
+}

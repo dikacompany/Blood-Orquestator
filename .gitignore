@@ -11,6 +11,9 @@ dist/
 *.ilk
 *.log
 
+# local build shortcut
+compilar.bat
+
 # private notes
 BACKLOG.md
 

@@ -20,9 +20,16 @@ pub struct Words {
     pub open_document: str
     pub settings: str
     pub blood: str
+    pub idle_fps: str
+    pub paused: str
     pub live_move: str
     pub live_move_note: str
     pub opacity: str
+    pub admin: str
+    pub admin_open: str
+    pub admin_active: str
+    pub admin_here: str
+    pub admin_failed: str
     pub open_in_tab: str
     pub forget: str
     pub name_field: str
@@ -62,6 +69,7 @@ pub struct Words {
     pub image: str
     pub edit: str
     pub preview: str
+    pub save: str
     pub document_saved: str
     pub save_failed: str
     pub changed_outside: str
@@ -71,6 +79,32 @@ pub struct Words {
     pub too_many: str
     pub shell: str
     pub shell_missing: str
+    pub updates: str
+    pub update_found: str
+    pub update_note: str
+    pub update_now: str
+    pub update_skip: str
+    pub update_loading: str
+    pub update_ready: str
+    pub update_restart_note: str
+    pub update_restart: str
+    pub update_later: str
+    pub update_failed: str
+    pub update_unsaved: str
+    pub tasks: str
+    pub task_hint: str
+    pub task_add: str
+    pub task_urgent: str
+    pub task_remove: str
+    pub task_into: str
+    pub project_hint: str
+    pub project_add: str
+    pub project_none: str
+    pub project_remove: str
+    pub tasks_clear: str
+    pub tasks_empty: str
+    pub tasks_failed: str
+    pub tasks_damaged: str
     pub note: str
     pub tip: str
     pub important: str
@@ -95,9 +129,16 @@ const ENGLISH: Words = Words {
     open_document: "Open a document",
     settings: "Settings",
     blood: "blood animation",
+    idle_fps: "animation without focus",
+    paused: "paused",
     live_move: "keep running while moving",
     live_move_note: "consoles and animation don't stop while you drag or resize the window",
     opacity: "window opacity",
+    admin: "administrator",
+    admin_open: "open window",
+    admin_active: "active",
+    admin_here: "as administrator",
+    admin_failed: "it wasn't opened as administrator",
     open_in_tab: "Open in a new tab",
     forget: "Remove from the list",
     name_field: "console name",
@@ -137,15 +178,42 @@ const ENGLISH: Words = Words {
     image: "image",
     edit: "Edit",
     preview: "Back to the preview",
+    save: "save",
     document_saved: "saved",
     save_failed: "couldn't save",
-    changed_outside: "another program changed this file: Ctrl+S again to overwrite it",
+    changed_outside: "another program changed this file: save again to overwrite it",
     unsaved: "there are unsaved changes: Ctrl+S to save, or repeat to discard them",
     not_text: "this file isn't UTF-8, so editing it could damage it",
     only_markdown: "only Markdown files and folders can be opened here",
     too_many: "too many files at once: some were not opened",
     shell: "new consoles use",
     shell_missing: "isn't installed: opened with cmd",
+    updates: "look for updates",
+    update_found: "New version:",
+    update_note: "It is downloaded from GitHub. Your consoles go on meanwhile.",
+    update_now: "update",
+    update_skip: "skip",
+    update_loading: "Downloading",
+    update_ready: "Updated to",
+    update_restart_note: "It starts the next time you open the program. Restarting now closes all your consoles.",
+    update_restart: "restart",
+    update_later: "later",
+    update_failed: "couldn't update: the program is still the same",
+    update_unsaved: "save your documents before restarting",
+    tasks: "tasks",
+    task_hint: "what needs doing?",
+    task_add: "add",
+    task_urgent: "urgent",
+    task_remove: "Delete the task",
+    task_into: "New task in",
+    project_hint: "new project",
+    project_add: "create project",
+    project_none: "no project",
+    project_remove: "Delete the project and keep its tasks",
+    tasks_clear: "delete finished ones",
+    tasks_empty: "nothing pending. Write a task above and press Enter.",
+    tasks_failed: "couldn't read or save the tasks",
+    tasks_damaged: "tasks.json is damaged: fix it or delete it to use the tasks",
     note: "Note",
     tip: "Tip",
     important: "Important",
@@ -170,9 +238,16 @@ const SPANISH: Words = Words {
     open_document: "Abrir un documento",
     settings: "Ajustes",
     blood: "animación de sangre",
+    idle_fps: "animación sin foco",
+    paused: "en pausa",
     live_move: "no pausar al mover",
     live_move_note: "las consolas y la animación siguen mientras arrastras o cambias el tamaño",
     opacity: "opacidad de la ventana",
+    admin: "administrador",
+    admin_open: "abrir ventana",
+    admin_active: "activo",
+    admin_here: "como administrador",
+    admin_failed: "no se abrió como administrador",
     open_in_tab: "Abrir en una pestaña nueva",
     forget: "Quitar de la lista",
     name_field: "nombre de la consola",
@@ -212,15 +287,42 @@ const SPANISH: Words = Words {
     image: "imagen",
     edit: "Editar",
     preview: "Volver a la vista previa",
+    save: "guardar",
     document_saved: "guardado",
     save_failed: "no se pudo guardar",
-    changed_outside: "otro programa cambió este archivo: Ctrl+S otra vez para sobrescribirlo",
+    changed_outside: "otro programa cambió este archivo: guarda otra vez para sobrescribirlo",
     unsaved: "hay cambios sin guardar: Ctrl+S para guardar, o repite para descartarlos",
     not_text: "este archivo no es UTF-8: editarlo podría dañarlo",
     only_markdown: "aquí solo se abren archivos Markdown y carpetas",
     too_many: "demasiados archivos a la vez: algunos no se abrieron",
     shell: "consolas nuevas con",
     shell_missing: "no está instalado: se abrió con cmd",
+    updates: "buscar actualizaciones",
+    update_found: "Nueva versión:",
+    update_note: "Se descarga de GitHub. Tus consolas siguen mientras tanto.",
+    update_now: "actualizar",
+    update_skip: "omitir",
+    update_loading: "Descargando",
+    update_ready: "Actualizado a",
+    update_restart_note: "Empieza la próxima vez que abras el programa. Reiniciar ahora cierra todas tus consolas.",
+    update_restart: "reiniciar",
+    update_later: "después",
+    update_failed: "no se pudo actualizar: el programa sigue igual",
+    update_unsaved: "guarda tus documentos antes de reiniciar",
+    tasks: "tareas",
+    task_hint: "¿qué hay que hacer?",
+    task_add: "añadir",
+    task_urgent: "urgente",
+    task_remove: "Borrar la tarea",
+    task_into: "Nueva tarea en",
+    project_hint: "nuevo proyecto",
+    project_add: "crear proyecto",
+    project_none: "sin proyecto",
+    project_remove: "Borrar el proyecto y conservar sus tareas",
+    tasks_clear: "borrar las completadas",
+    tasks_empty: "no hay nada pendiente. Escribe una tarea arriba y pulsa Enter.",
+    tasks_failed: "no se pudieron leer o guardar las tareas",
+    tasks_damaged: "tasks.json está dañado: arréglalo o bórralo para usar las tareas",
     note: "Nota",
     tip: "Consejo",
     important: "Importante",

@@ -82,10 +82,12 @@ blood-orquestator.exe C:\project C:\other notes.md  # opens each one in a pane
 | Name a console | Double-click its header, or `✎`. If its folder is saved, the list changes too |
 | Take a console out | Drag its header out of the pane area, for example towards the tabs, or press `⇱` |
 | Bring it back | Drag its window over the main one, or press `⇲`. With `Ctrl` it stays loose |
-| Edit a Markdown file | `✎` in its header or `Ctrl+E`; the same again goes back to the preview. `●` means there are unsaved changes |
+| Edit a Markdown file | `✎` in its header or `Ctrl+E`; the same again goes back to the preview. `●` means there are unsaved changes, and **save** or `Ctrl+S` saves them |
 | Open a Markdown file | Drop it on the window from the Explorer, press **+ md**, or click it in the sidebar. A dropped folder opens a console in it |
 | Move around a document | Click or drag the minimap, or use the wheel |
-| Copy and paste | `Ctrl+C` with text selected and `Ctrl+V`, or right-click |
+| Copy and paste | `Ctrl+C` with text selected and `Ctrl+V`, or right-click. `Ctrl+A` selects everything in the console |
+| Keep a to-do list | The **tasks** tab, always the first one. Click a task to finish it, mark it *urgent* to put it on top. Create projects to group them, and click a project to add tasks to it. Consoles go on behind it |
+| Open a console as administrator | **+ console**, type the path and press *as administrator*. It opens in another window, marked `ADMIN` |
 
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
@@ -103,6 +105,8 @@ blood-orquestator.exe C:\project C:\other notes.md  # opens each one in a pane
 | `Ctrl+Shift+W` | Close the pane |
 | `Ctrl+Shift+←` / `Ctrl+Shift+→` | Previous / next pane |
 | `Ctrl+Shift+T`, `Ctrl+Tab` | New tab, switch tabs |
+| `Ctrl+A` | Select all the text of the console or the document |
+| `Ctrl+Shift+K` | Show or hide the tasks |
 | `Ctrl+Shift+F` | Search in the console |
 | `Ctrl+Shift+B` / `Ctrl+Shift+L` | Show or hide the blood / the sidebar |
 | `Ctrl+,` | Settings |
@@ -126,10 +130,13 @@ The gear at the bottom of the sidebar, or `Ctrl+,`:
 | Language | English or Spanish |
 | New consoles use | `cmd`, PowerShell or PowerShell 7: the ones on your computer. You can also choose when you open a console, and a saved folder remembers its own |
 | Blood animation | Turns the background on or off |
+| Animation without focus | Frames per second of the blood while you use another window, from 0 (paused) to 24. 8 by default |
 | Keep running while moving | The app moves its windows itself, because Windows pauses a program while its window is dragged. Dropping a window on an edge of the screen still snaps it: the top maximizes, the sides take half and the corners a quarter. Turn it off to get back Windows' own snapping, with its preview and layouts |
 | Window opacity | From 70% to 100%. 98% by default. Only backgrounds become translucent |
+| Administrator | Opens another window as administrator, and so are all its consoles. This one stays as it is |
+| Look for updates | Asks GitHub for a new version when it starts and every 6 hours. You choose to update or to skip that version. The download is checked against its SHA-256, and the new version starts the next time you open the program. Turned off, the program never contacts GitHub on its own |
 
-Settings are in `%APPDATA%\Blood-Orquestator\config.json`. For `cmd` it runs the program in the
+Settings are in `%APPDATA%\Blood-Orquestator\config.json`, and the tasks next to it in `tasks.json`. For `cmd` it runs the program in the
 `COMSPEC` variable, usually `cmd.exe`.
 
 ## Performance
@@ -200,6 +207,9 @@ changed.
   English.
 - The Markdown preview shows images from your disk, but not from the web, so that opening a document
   never contacts anyone; those can be opened with a click. SVG isn't supported and GIFs don't move.
+- Windows doesn't let a console run as administrator inside a window that isn't, so they go in another
+  one. Files can't be dropped on that window from the Explorer.
+- `Ctrl+A` no longer reaches the program in the console; `Home` usually does the same there.
 - You can't select text in the preview; in the editor you can.
 - Only UTF-8 files up to 4 MB can be edited. The editor has no search.
 - Open consoles aren't restored the next time you start the program.

@@ -35,5 +35,38 @@ pub fn Screen.fit(mut s: Screen, w: f32, h: f32, now: u64, mut wishes: Vec<ui.te
     s.pane.handle_input(.Resize { width_pt: w, height_pt: h }, now, mut wishes)
 }
 
+/// Selects everything the console keeps, also what scrolled away, without the empty rows at the end.
+pub fn Screen.select_all(mut s: Screen) {
+    let cols = s.pane.term.size().cols
+    let end = s.pane.term.total_rows()
+    if cols == 0 { return }
+    while end > 0 {
+        let row = vt.Selection { anchor: vt.AbsPoint.new(end - 1, 0), focus: vt.AbsPoint.new(end - 1, cols - 1), kind: .Char }
+        s.pane.term.set_selection(row)
+        if !s.pane.term.selected_text().is_empty() { break }
+        end -= 1
+    }
+    if end == 0 { s.deselect(); return }
+    let all = vt.Selection { anchor: vt.AbsPoint.new(0, 0), focus: vt.AbsPoint.new(end - 1, cols - 1), kind: .Char }
+    s.pane.term.set_selection(all)
+    s.pane.selection = .Some(all)
+    s.pane.selection_from_hold = false
+    s.pane.dirty = true
+}
+
+/// The terminal keeps its own copy of the selection, and would bring it back with the next output.
+pub fn Screen.deselect(mut s: Screen) {
+    s.pane.term.clear_selection()
+    s.pane.selection = .None
+    s.pane.dirty = true
+}
+
+/// The selected text, or `.None` when only the pane knows it: halfway through a frame the terminal
+/// is already ahead of what is on screen.
+pub fn Screen.selected(s: Screen) -> Option<str> {
+    if s.pane.selection is .None || s.pane.selection != s.pane.term.selection() { return .None }
+    .Some(s.pane.term.selected_text())
+}
+
 /// True while the program handles the mouse itself.
 pub fn Screen.owns_mouse(s: Screen) -> bool { !(s.pane.term.modes().mouse_tracking is .None) }

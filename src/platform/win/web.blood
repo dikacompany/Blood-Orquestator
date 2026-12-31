@@ -1,0 +1,33 @@
+namespace orquestator.win
+
+const WORKING: i32 = 1
+const DONE: i32 = 2
+
+pub extern service WebNative {
+    fn get(url: [u8], max: u64) -> i32 = "orquestator_web_get"
+    fn state() -> i32 = "orquestator_web_state"
+    fn size() -> u64 = "orquestator_web_size"
+    fn take(mut out: [u8]) = "orquestator_web_take"
+}
+
+pub enum Download { Working, Done(Vec<u8>), Failed }
+
+/// Downloads over HTTPS, one at a time and without making anyone wait.
+pub service Web {
+    /// False when it couldn't start. A body longer than `max` fails.
+    fn get(url: str, max: u64) -> bool
+    /// How the download is going. Once it ends, says so a single time.
+    fn poll() -> Download
+}
+
+pub layer Web.Windows: Web needs { WebNative } {
+    fn get(url: str, max: u64) -> bool { WebNative.get(url, max) != 0 }
+    fn poll() -> Download {
+        let state = WebNative.state()
+        if state == WORKING { return .Working }
+        let size = WebNative.size()
+        let body = Vec.filled<u8>(size, 0)
+        WebNative.take(mut body.slice_mut(0, size))
+        if state == DONE { .Done(move body) } else { .Failed }
+    }
+}

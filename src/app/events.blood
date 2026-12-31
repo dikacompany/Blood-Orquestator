@@ -18,6 +18,12 @@ fn Host.to_scene(mut h: Host, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
     }
 }
 
+/// A key for a text field. Unlike `to_scene`, this way copying and pasting reach the clipboard of Windows.
+fn Host.to_field(mut h: Host, ev: ui.engine.HostEvent) needs { ui.WindowHost } {
+    let _ = h.window.route_event_with(ev, mut h.scene, mut h.model, draw, on)
+    h.model.dirty = true
+}
+
 /// Passes an event to a console, with the position measured from its own corner.
 fn Host.to_console(mut h: Host, pane: u64, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
     let .Some(s) = h.model.screen(pane) else { return }
@@ -91,11 +97,19 @@ fn Host.on_down(mut h: Host, ev: ui.engine.HostEvent, now: u64)
         if inside { h.scene_pressed = true; h.to_scene(ev) } else { h.model.inbox.push(.Do(.ToggleSettings)) }
         return
     }
+    if !h.model.is_modal() && h.model.update != .None {
+        if h.scene.rect_of(update_card()) is .Some(r) {
+            if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h {
+                if is_left(ev) { h.scene_pressed = true; h.to_scene(ev) }
+                return
+            }
+        }
+    }
     if h.model.rename is .Some(r) {
         if h.on_name(r.pane, x, y) { h.scene_pressed = true; h.to_scene(ev); return }
         h.model.inbox.push(.Do(.FinishRename))
     }
-    if h.model.floating && y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - HEADER_BUTTONS_W {
+    if h.model.floating && y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - h.model.buttons_w(h.model.desk.focus()) {
         if !is_left(ev) { return }
         if double { h.model.inbox.push(.Do(.RenameFocused)) } else { h.model.errands.push(.Carry) }
         return
@@ -119,7 +133,7 @@ fn Host.on_down(mut h: Host, ev: ui.engine.HostEvent, now: u64)
                 h.refresh_documents()
             }
             if y >= h.model.body(p.rect).y { h.on_body_down(p.pane, ev, now); return }
-            if x < p.rect.x + p.rect.w - HEADER_BUTTONS_W {
+            if x < p.rect.x + p.rect.w - h.model.buttons_w(.Some(p.pane)) {
                 if !is_left(ev) { return }
                 if double { h.model.inbox.push(.Do(.StartRename(p.pane))) } else { h.model.drag = .Pane { pane: p.pane, x, y, moving: false } }
                 return
@@ -131,9 +145,9 @@ fn Host.on_down(mut h: Host, ev: ui.engine.HostEvent, now: u64)
 
 /// True over the header of `pane`, where its name is.
 fn Host.on_name(h: Host, pane: u64, x: f32, y: f32) -> bool {
-    if h.model.floating { return y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - HEADER_BUTTONS_W }
+    if h.model.floating { return y < orquestator.theme.TITLE_H && x < h.model.width - orquestator.theme.CAPTION_W - h.model.buttons_w(.Some(pane)) }
     let .Some(r) = h.model.solved.rect_of(pane) else { return false }
-    r.contains(x, y) && y < r.y + orquestator.theme.HEADER_H && x < r.x + r.w - HEADER_BUTTONS_W
+    r.contains(x, y) && y < r.y + orquestator.theme.HEADER_H && x < r.x + r.w - h.model.buttons_w(.Some(pane))
 }
 
 fn Host.on_body_down(mut h: Host, pane: u64, ev: ui.engine.HostEvent, now: u64)
@@ -154,9 +168,8 @@ fn Host.on_body_down(mut h: Host, pane: u64, ev: ui.engine.HostEvent, now: u64)
 fn Host.copy_or_paste(mut h: Host, s: u64, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
     let id = h.model.screens[s].id
     if h.model.screens[s].pane.selection is .Some(_) {
-        h.tell(id, .Copy, now)
-        h.model.screens[s].pane.selection = .None
-        h.model.screens[s].pane.dirty = true
+        if h.model.screens[s].selected() is .Some(text) { let _ = h.window.clipboard_write(text) } else { h.tell(id, .Copy, now) }
+        h.model.screens[s].deselect()
     } else { h.tell(id, .Paste(""), now) }
 }
 
@@ -236,6 +249,7 @@ fn Host.on_up(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowH
 }
 
 fn Host.on_scroll(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    if h.model.settings { h.to_scene(ev); return }
     if h.model.is_modal() { return }
     let .Some(p) = h.model.solved.pane_at(h.model.pointer_x, h.model.pointer_y) else { h.to_scene(ev); return }
     if h.model.paper(p.pane) is .Some(i) { h.scroll_paper(i, -points(ev.b)); return }
@@ -266,13 +280,21 @@ fn Host.paper_key(mut h: Host, i: u64, code: i32) {
 }
 
 fn Host.on_key(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
-    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) { h.to_scene(ev); return }
+    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) { h.to_field(ev); return }
     if h.model.settings {
         let closes = ev.kind == ui.engine.EV_KEY && (ev.a == ui.engine.HOST_KEY_ESCAPE || ev.a == ',')
         if closes { h.model.inbox.push(.Do(.ToggleSettings)) }
         return
     }
     let mods = ui.terminal.mods_from_host_for(ev.mods, .Other)
+    if h.model.tasks_open {
+        if ev.kind == ui.engine.EV_KEY {
+            if ev.a == ui.engine.HOST_KEY_ESCAPE { h.model.inbox.push(.Do(.ToggleTasks)); return }
+            if shortcut(ev.a, mods) is .Some(msg) { h.model.inbox.push(.Do(msg)); return }
+        }
+        h.to_field(ev)
+        return
+    }
     // the editor goes first: word selection uses the same keys as moving between panes.
     if h.model.desk.focus() is .Some(pane) {
         if h.model.paper(pane) is .Some(i) {
@@ -288,10 +310,18 @@ fn Host.on_key(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.Window
     if ev.kind == ui.engine.EV_KEY && mods.ctrl && !mods.shift && !mods.alt {
         let copies = (ev.a is 'c' | 'C') && h.model.screens[s].pane.selection is .Some(_)
         if copies || ev.a is 'v' | 'V' {
-            if !copies { h.model.screens[s].pane.selection = .None }
+            if !copies { h.model.screens[s].deselect() }
             h.copy_or_paste(s, now)
             return
         }
+        // the search bar and the paste warning use the keyboard themselves.
+        if (ev.a is 'a' | 'A') && h.model.screens[s].pane.overlay is .None { h.model.screens[s].select_all(); return }
+    }
+    // typing drops the selection, so that Ctrl+C interrupts again. Escape does only that.
+    let types = ev.kind is ui.engine.EV_TEXT | ui.engine.EV_COMMIT || (ev.kind == ui.engine.EV_KEY && !mods.ctrl && !mods.alt && !mods.super_key)
+    if types && h.model.screens[s].pane.selection is .Some(_) && h.model.screens[s].pane.overlay is .None {
+        h.model.screens[s].deselect()
+        if ev.kind == ui.engine.EV_KEY && ev.a == ui.engine.HOST_KEY_ESCAPE { return }
     }
     h.to_console(pane, ev, now)
 }

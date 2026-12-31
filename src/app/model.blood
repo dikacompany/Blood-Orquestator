@@ -9,11 +9,17 @@ pub enum Msg {
     NewConsole, NewConsoleBelow, ClosePane(u64), CloseFocused, NextPane, PreviousPane
     AskPath, SubmitPath, CancelPath, BrowseFolder
     OpenFolder(u64), OpenFolderInTab(u64), ForgetFolder(u64), SaveFolder(u64), SaveFocused
-    BrowseDocument, OpenDocument(u64), ToggleEdit(u64), EditFocused
+    BrowseDocument, OpenDocument(u64), ToggleEdit(u64), EditFocused, SaveDocument(u64)
     ToggleBlood, ToggleSidebar, Tile
     ToggleSettings, PickLanguage(u64), ToggleLiveMove
-    /// While the slider moves, and when it is let go.
-    SetOpacity(f32), KeepOpacity
+    /// While a slider moves, and when it is let go.
+    SetOpacity(f32), SetIdleFps(f32), KeepSettings
+    /// Another window of the program as administrator: empty, or with a console in the typed path.
+    OpenAsAdmin, SubmitAsAdmin
+    ToggleTasks, AddTask, ChangeTask(orquestator.store.TaskChange)
+    /// The project new tasks go to: 0 for none.
+    AddProject, PickProject(u64)
+    ToggleUpdates, AcceptUpdate, SkipUpdate, RestartNow, RestartLater
     StartRename(u64), RenameFocused, FinishRename, CancelRename
     /// Takes a pane out to its own window, or brings it back.
     Detach(u64), Return
@@ -22,7 +28,7 @@ pub enum Msg {
     PickShell(orquestator.console.Shell), PickPromptShell(orquestator.console.Shell)
 }
 
-pub enum Input { Do(Msg), PathTyped(str), NameTyped(str) }
+pub enum Input { Do(Msg), PathTyped(str), NameTyped(str), TaskTyped(str), ProjectTyped(str) }
 
 /// What one window can't do alone. `fleet.blood` carries it out.
 enum Errand {
@@ -80,11 +86,21 @@ struct Model {
     prompt_shell: orquestator.console.Shell = .Cmd
     shells: Vec<orquestator.console.Installed> = []
     settings: bool = false
+    /// The program, and so every console it opens, runs as administrator.
+    elevated: bool = false
     rename: Option<Rename> = .None
     /// The name of a console from another window that is being held over this one.
     visitor: Option<str> = .None
     /// The highlighted landing area, on its way to where it should be.
     ghost: Option<orquestator.layout.Rect> = .None
+    tasks: orquestator.store.Tasks = orquestator.store.Tasks {}
+    /// The to-do list is on screen instead of the panes.
+    tasks_open: bool = false
+    new_task: str = ""
+    new_project: str = ""
+    /// Where new tasks go: 0 is outside every project.
+    project: u64 = 0
+    update: Update = .None
     notice: str = ""
     notice_until: u64 = 0
     inbox: Vec<Input> = []
@@ -108,6 +124,16 @@ fn Model.screen(m: Model, id: u64) -> Option<u64> {
 fn Model.paper(m: Model, id: u64) -> Option<u64> {
     for i in 0..m.papers.len() { if m.papers[i].id == id { return .Some(i) } }
     .None
+}
+
+/// How wide the buttons of a header are, which don't drag it.
+fn Model.buttons_w(m: Model, pane: Option<u64>) -> f32 {
+    let editing = match pane { .Some(id) => m.is_editing(id), .None => false }
+    if editing { HEADER_BUTTONS_W + SAVE_W } else { HEADER_BUTTONS_W }
+}
+
+fn Model.is_editing(m: Model, pane: u64) -> bool {
+    match m.paper(pane) { .Some(i) => m.papers[i].draft is .Some(_), .None => false }
 }
 
 /// Where the panes go: all but the title bar and the sidebar.

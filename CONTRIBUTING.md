@@ -26,7 +26,8 @@ The compiler tells you if a text is missing.
 
 ## Making a release
 
-1. Change `version` in `src/app/package.blood` and add its entry to `CHANGELOG.md`.
-2. Run `pwsh -File tools/release.ps1`. It checks, tests and builds, and leaves the archive and its
-   SHA-256 in `dist/`.
-3. Tag the commit `vX.Y.Z` and attach both files to the GitHub release.
+1. Change `version` in `src/app/package.blood` and `VERSION` in `src/app/update.blood`, and add its entry to `CHANGELOG.md`.
+2. Run `pwsh -File tools/release.ps1`. It checks, tests and builds, and leaves the archive, its
+   SHA-256 and the program on its own in `dist/`.
+3. Tag the commit `vX.Y.Z` and attach the three files to the GitHub release, without renaming them. The
+   `.exe` is the one that installed programs download to update themselves.

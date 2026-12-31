@@ -2,6 +2,7 @@ namespace orquestator.store
 
 const APP_FOLDER: str = "Blood-Orquestator"
 const FILE: str = "config.json"
+const TASKS_FILE: str = "tasks.json"
 const MAX_DOCUMENT: u64 = 4194304
 const MAX_LISTED: u64 = 200
 
@@ -18,6 +19,9 @@ pub service Settings {
     fn save(saved: Saved) fails { StoreError }
     /// Renames a damaged file so its contents aren't lost.
     fn set_aside() fails { StoreError }
+    /// The to-do list, in a file of its own. An empty one when there is none yet.
+    fn load_tasks() -> Tasks fails { StoreError }
+    fn save_tasks(tasks: Tasks) fails { StoreError }
 }
 
 fn home() -> str needs { std.sys.Env } fails { StoreError } {
@@ -25,25 +29,37 @@ fn home() -> str needs { std.sys.Env } fails { StoreError } {
     std.path.join(base, APP_FOLDER)
 }
 
-/// One JSON file in `%APPDATA%\Blood-Orquestator`.
+/// The text of a file of ours, or `.None` when it isn't there yet.
+fn read_own(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } fails { StoreError } {
+    let path = std.path.join(home()?, name)
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => { return .None }
+        std.sys.IoError { .. } => { fail StoreError.Unavailable }
+        std.Malformed { .. } => { fail StoreError.Damaged }
+    }
+    .Some(text)
+}
+
+fn write_own(name: str, text: str) needs { std.sys.Env, std.sys.Fs } fails { StoreError } {
+    let folder = home()?
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(std.path.join(folder, name), text)?
+    } catch { std.sys.IoError { .. } => { fail StoreError.Unavailable } }
+}
+
+/// JSON files in `%APPDATA%\Blood-Orquestator`.
 pub layer Settings.AppData: Settings needs { std.sys.Env, std.sys.Fs } {
     fn load() -> Saved fails { StoreError } {
-        let path = std.path.join(home()?, FILE)
-        let text = std.sys.Fs.read_text(path) catch {
-            std.sys.IoError { kind: .NotFound, .. } => { return Saved {} }
-            std.sys.IoError { .. } => { fail StoreError.Unavailable }
-            std.Malformed { .. } => { fail StoreError.Damaged }
-        }
+        let .Some(text) = read_own(FILE)? else { return Saved {} }
         std.json.decode<Saved>(text) catch { _ => { fail StoreError.Damaged } }
     }
-    fn save(saved: Saved) fails { StoreError } {
-        let folder = home()?
-        let text = std.json.encode(saved)
-        try {
-            std.sys.Fs.make_dir_all(folder)?
-            std.sys.Fs.write_atomic(std.path.join(folder, FILE), text)?
-        } catch { std.sys.IoError { .. } => { fail StoreError.Unavailable } }
+    fn save(saved: Saved) fails { StoreError } { write_own(FILE, std.json.encode(saved))? }
+    fn load_tasks() -> Tasks fails { StoreError } {
+        let .Some(text) = read_own(TASKS_FILE)? else { return Tasks {} }
+        std.json.decode<Tasks>(text) catch { _ => { fail StoreError.Damaged } }
     }
+    fn save_tasks(tasks: Tasks) fails { StoreError } { write_own(TASKS_FILE, std.json.encode(tasks))? }
     fn set_aside() fails { StoreError } {
         let path = std.path.join(home()?, FILE)
         std.sys.Fs.rename(path, "${path}.bad") catch { std.sys.IoError { .. } => { fail StoreError.Unavailable } }

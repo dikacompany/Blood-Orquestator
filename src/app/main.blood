@@ -1,12 +1,13 @@
 /// `blood-orquestator [folder | file.md]...` opens each one side by side. `--shot FILE SECONDS`
-/// saves a picture of the window after that time and exits.
+/// saves a picture of the window after that time and exits. `--shell CODE` chooses the shell of the
+/// consoles it opens, by the name the settings use.
 namespace orquestator.app
 
 const WINDOW_W: f32 = 1280.0
 const WINDOW_H: f32 = 780.0
 const SECOND_NS: u64 = 1000000000
 
-struct Options { paths: Vec<str> = [], shot: Option<str> = .None, after_ns: u64 = 0 }
+struct Options { paths: Vec<str> = [], shot: Option<str> = .None, after_ns: u64 = 0, shell: Option<orquestator.console.Shell> = .None }
 
 fn parse(args: Vec<str>) -> Options {
     let o = Options {}
@@ -16,9 +17,19 @@ fn parse(args: Vec<str>) -> Options {
             o.shot = .Some(args[i + 1].clone())
             o.after_ns = (std.num.parse_u64(args[i + 2]) ?? 1) * SECOND_NS
             i += 3
+        } else if args[i] == "--shell" && i + 1 < args.len() {
+            o.shell = orquestator.console.shell_of(args[i + 1])
+            i += 2
         } else { o.paths.push(args[i].clone()); i += 1 }
     }
     o
+}
+
+/// The command line that `parse` reads as a console in `folder`.
+fn arguments_for(folder: str, shell: orquestator.console.Shell) -> str {
+    // a backslash right before the closing quote would escape it, and `C:\` ends in one.
+    let path = if folder.ends_with("\\") { "$folder\\" } else { folder.clone() }
+    "--shell ${shell.code()} \"$path\""
 }
 
 struct Loaded { saved: orquestator.store.Saved, trouble: str }
@@ -38,7 +49,7 @@ fn load_settings() -> Loaded needs { orquestator.store.Settings } {
 
 pub fn main() -> u8 {
     provide {
-        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, orquestator.win.DropsNative, orquestator.win.Drops.Windows, orquestator.win.PicturesNative, orquestator.win.Pictures.Windows, pty.PtySys, std.os.Libc
+        ui.WindowHost, orquestator.win.ShellNative, orquestator.win.Desktop.Windows, orquestator.win.ScreensNative, orquestator.win.Screens.Windows, orquestator.win.PlacementNative, orquestator.win.Placement.Windows, orquestator.win.DropsNative, orquestator.win.Drops.Windows, orquestator.win.PicturesNative, orquestator.win.Pictures.Windows, orquestator.win.WebNative, orquestator.win.Web.Windows, pty.PtySys, std.os.Libc
         std.sys.SystemEnv, std.sys.FsSys, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio
         orquestator.store.Settings.AppData, orquestator.win.Native, orquestator.win.TitleBar.Windows
     } {
@@ -53,18 +64,23 @@ pub fn main() -> u8 {
             host.close()
             return 2
         }
+        host.model.elevated = orquestator.win.Desktop.is_elevated()
         let start = std.sys.Clock.now()
+        let shell = options.shell ?? host.model.usual_shell()
         for path in options.paths {
             let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
-            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", host.model.usual_shell(), .None, start) }
+            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", shell, .None, start) }
         }
+        let _ = host.read_tasks(start)
         host.refresh_documents()
         if !trouble.is_empty() { host.say(trouble, start) }
         host.show(start)
         host.window.set_visible(true)
         let fleet = Fleet { hosts: [move host] }
+        let updater = Updater.start(start)
         while !fleet.hosts.is_empty() {
             fleet.turn()
+            updater.turn(mut fleet, std.sys.Clock.now())
             if options.shot is .Some(file) { if std.sys.Clock.now() - start >= options.after_ns { fleet.photograph(file); break } }
         }
         fleet.close()

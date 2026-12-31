@@ -1,8 +1,6 @@
 namespace orquestator.app
 
 const BLOOD_NS: u64 = 41000000
-/// Without the focus the blood slows down, to leave the machine to whatever has it.
-const BLOOD_IDLE_NS: u64 = 125000000
 const FRAME_NS: u64 = 8000000
 const CHECK_NS: u64 = 1000000000
 const BUSY_WAIT_MS: u64 = 2
@@ -47,19 +45,28 @@ fn Host.receive(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.De
 }
 
 /// Rereads the documents on screen that changed, and the list of the focused folder.
-fn Host.check_files(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Pictures, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs } {
+fn Host.check_files(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Pictures, orquestator.win.Desktop, pty.PtySys, std.os.Libc, std.sys.Fs, orquestator.store.Settings } {
     if now - h.checked_at < CHECK_NS { return }
     h.checked_at = now
     h.refresh_documents()
+    if h.model.tasks_open { let _ = h.read_tasks(now) }
     let changed = false
     for p in mut h.model.papers { if p.reload() { changed = true } }
     if changed { h.arrange(now) }
     h.check_pictures()
 }
 
+/// The time between two frames of blood, or `.None` when it stands still. Without the focus it slows
+/// down, to leave the machine to whatever has it.
+fn Model.blood_pace(m: Model) -> Option<u64> {
+    if !m.saved.blood { return .None }
+    if m.focused { return .Some(BLOOD_NS) }
+    let fps = m.saved.idle_rate().to_u64()
+    if fps == 0 { .None } else { .Some(std.num.max(SECOND_NS / fps, BLOOD_NS)) }
+}
+
 fn Host.flow(mut h: Host, now: u64) {
-    if !h.model.saved.blood { return }
-    let pace = if h.model.focused { BLOOD_NS } else { BLOOD_IDLE_NS }
+    let .Some(pace) = h.model.blood_pace() else { return }
     if now - h.blood_at < pace { return }
     let elapsed = (now - h.blood_at) / MS
     h.blood_at = now
@@ -172,7 +179,7 @@ fn Host.point(mut h: Host) needs { ui.WindowHost } {
             }
         }
     }
-    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) || place == h.ime { return }
+    if h.model.prompt is .Some(_) || h.model.rename is .Some(_) || h.model.tasks_open || place == h.ime { return }
     let cursor = match place { .Some(r) => ui.ImeCursor.at(r, 0, 0), .None => ui.ImeCursor.inactive() }
     if h.window.set_ime_cursor(cursor) { h.ime = place }
 }
@@ -183,10 +190,7 @@ fn Host.rest_ms(h: Host, now: u64) -> u64 {
     if h.model.next_missing() is .Some(_) { return 0 }
     if h.model.dirty || h.scene.wants_frame() { return (FRAME_NS - std.num.min(now - h.shown_at, FRAME_NS)) / MS }
     let wait = if h.sessions.is_empty() { EMPTY_WAIT_MS } else if now < h.busy_until { BUSY_WAIT_MS } else { IDLE_WAIT_MS }
-    if h.model.saved.blood {
-        let pace = if h.model.focused { BLOOD_NS } else { BLOOD_IDLE_NS }
-        wait = std.num.min(wait, (pace - std.num.min(now - h.blood_at, pace)) / MS)
-    }
+    if h.model.blood_pace() is .Some(pace) { wait = std.num.min(wait, (pace - std.num.min(now - h.blood_at, pace)) / MS) }
     wait
 }
 

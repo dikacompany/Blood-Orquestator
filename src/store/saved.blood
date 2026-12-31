@@ -22,6 +22,11 @@ pub struct Saved {
     pub live_move: bool = true
     /// How solid the backgrounds are. Texts are always solid.
     pub opacity: f32 = 0.98
+    /// Frames per second of the blood while the window doesn't have the focus. Zero stops it.
+    pub idle_fps: f32 = 8.0
+    /// Ask GitHub for new versions, and the one the user doesn't want to hear about.
+    pub updates: bool = true
+    pub skipped: str = ""
 }
 
 /// Less than this and what is behind makes the text hard to read.
@@ -30,6 +35,13 @@ pub const MIN_OPACITY: f32 = 0.7
 /// A value the user could have chosen, whatever the file says.
 pub fn Saved.solid(s: Saved) -> f32 {
     if std.f32.is_finite(s.opacity) { std.f32.clamp(s.opacity, MIN_OPACITY, 1.0) } else { 1.0 }
+}
+
+/// What the blood runs at with the focus.
+pub const MAX_IDLE_FPS: f32 = 24.0
+
+pub fn Saved.idle_rate(s: Saved) -> f32 {
+    if std.f32.is_finite(s.idle_fps) { std.f32.round(std.f32.clamp(s.idle_fps, 0.0, MAX_IDLE_FPS)) } else { 0.0 }
 }
 
 const SEPARATORS: str = "\\/"

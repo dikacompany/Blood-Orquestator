@@ -37,10 +37,16 @@ layer Quiet: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.Pl
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
+    fn elevate(_arguments: str) -> bool { false }
+    fn is_elevated() -> bool { false }
+    fn program() -> str { "" }
+    fn relaunch() -> bool { false }
     fn shape(_host: u64, _height: f32, _buttons: [f32]) -> bool { true }
     fn load() -> orquestator.store.Saved fails { orquestator.store.StoreError } { orquestator.store.Saved {} }
     fn save(_saved: orquestator.store.Saved) fails { orquestator.store.StoreError } {}
     fn set_aside() fails { orquestator.store.StoreError } {}
+    fn load_tasks() -> orquestator.store.Tasks fails { orquestator.store.StoreError } { orquestator.store.Tasks {} }
+    fn save_tasks(_tasks: orquestator.store.Tasks) fails { orquestator.store.StoreError } {}
 }
 
 fn at(kind: u32, x: f32, y: f32) -> ui.engine.HostEvent {
@@ -336,10 +342,16 @@ layer Still: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.De
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
+    fn elevate(_arguments: str) -> bool { false }
+    fn is_elevated() -> bool { false }
+    fn program() -> str { "" }
+    fn relaunch() -> bool { false }
     fn shape(_host: u64, _height: f32, _buttons: [f32]) -> bool { true }
     fn load() -> orquestator.store.Saved fails { orquestator.store.StoreError } { orquestator.store.Saved {} }
     fn save(_saved: orquestator.store.Saved) fails { orquestator.store.StoreError } {}
     fn set_aside() fails { orquestator.store.StoreError } {}
+    fn load_tasks() -> orquestator.store.Tasks fails { orquestator.store.StoreError } { orquestator.store.Tasks {} }
+    fn save_tasks(_tasks: orquestator.store.Tasks) fails { orquestator.store.StoreError } {}
 }
 
 @target(os: "windows")

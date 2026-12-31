@@ -134,8 +134,10 @@ fn Host.say(mut h: Host, text: str, now: u64) {
 /// Applies the layout: every visible pane takes its size and only the focused one has the keyboard.
 fn Host.arrange(mut h: Host, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
     let area = h.model.stage()
-    h.model.solved = h.model.desk.tabs[h.model.desk.active].tree.solve(area, orquestator.theme.GAP)
-    let focus: Option<u64> = if h.model.focused { h.model.desk.focus() } else { .None }
+    h.model.solved = if h.model.tasks_open { orquestator.layout.Solved { panes: [], dividers: [] } } else {
+        h.model.desk.tabs[h.model.desk.active].tree.solve(area, orquestator.theme.GAP)
+    }
+    let focus: Option<u64> = if h.model.focused && !h.model.tasks_open { h.model.desk.focus() } else { .None }
     let wishes: Vec<ui.terminal.PaneAction> = []
     for i in 0..h.model.solved.panes.len() {
         let p = h.model.solved.panes[i]

@@ -3,6 +3,29 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- A setting for how many frames per second the blood runs at without the focus, down to a full stop.
+- Consoles as administrator: from the settings or when typing the path, in another window marked `ADMIN`.
+- `Ctrl+A` selects all the text of a console, also what scrolled away, and `Ctrl+C` copies it.
+- A button to save the Markdown file being edited.
+- A to-do list in a tab of its own, with urgent and finished tasks, grouped by project (`Ctrl+Shift+K`).
+- Updates: when there is a new release on GitHub, the program offers to download it and take its place, or
+  to skip it. It can be turned off in the settings.
+- `--shell cmd|powershell|pwsh` chooses the shell of the consoles opened from the command line.
+
+### Changed
+
+- Typing or pressing `Esc` drops the selection of a console.
+- The settings scroll when the window is too short for them.
+
+### Fixed
+
+- `Ctrl+V` pastes in the path of a new console and in the name of a console.
+- The selection of a console no longer comes back after copying it.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

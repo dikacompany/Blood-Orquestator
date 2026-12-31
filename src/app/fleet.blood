@@ -43,6 +43,7 @@ fn Host.take_out(mut h: Host, pane: u64) -> Cargo needs { ui.WindowHost } {
 
 /// Pane ids belong to a window, so what comes in takes a new one.
 fn Host.take_in(mut h: Host, move cargo: Cargo, spot: orquestator.layout.Spot, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {
+    h.model.tasks_open = false
     let id = h.model.desk.add_pane(.Some(spot))
     let Cargo { session, screen, paper } = move cargo
     if move session is .Some(s) { s.id = id; h.sessions.push(move s) }

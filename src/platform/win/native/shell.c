@@ -73,6 +73,36 @@ int32_t orquestator_browse(const uint8_t *address, size_t len) {
     return (INT_PTR)result > 32;
 }
 
+// opens this same program again with administrator rights. windows asks the user first; zero when they say no.
+int32_t orquestator_elevate(const uint8_t *arguments, size_t len) {
+    wchar_t program[32768];
+    DWORD size = GetModuleFileNameW(NULL, program, ARRAYSIZE(program));
+    if (!size || size == ARRAYSIZE(program)) return 0;
+    wchar_t *wide = widen(arguments, len);
+    if (!wide) return 0;
+    HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    HINSTANCE result = ShellExecuteW(GetActiveWindow(), L"runas", program, wide, NULL, SW_SHOWNORMAL);
+    if (SUCCEEDED(com)) CoUninitialize();
+    free(wide);
+    return (INT_PTR)result > 32;
+}
+
+// where this program is, in utf-8. it keeps its first name even if the file is renamed meanwhile.
+uint64_t orquestator_program(uint8_t *out, size_t capacity) {
+    wchar_t program[32768];
+    DWORD size = GetModuleFileNameW(NULL, program, ARRAYSIZE(program));
+    return size && size < ARRAYSIZE(program) ? narrow(program, out, capacity) : 0;
+}
+
+int32_t orquestator_relaunch(void) {
+    wchar_t program[32768];
+    DWORD size = GetModuleFileNameW(NULL, program, ARRAYSIZE(program));
+    if (!size || size == ARRAYSIZE(program)) return 0;
+    return (INT_PTR)ShellExecuteW(NULL, L"open", program, NULL, NULL, SW_SHOWNORMAL) > 32;
+}
+
+int32_t orquestator_is_elevated(void) { return IsUserAnAdmin(); }
+
 // selects the file in the explorer. it never runs it.
 int32_t orquestator_reveal(const uint8_t *path, size_t len) {
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);

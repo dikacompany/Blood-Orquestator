@@ -32,6 +32,7 @@ fn shortcut(code: i32, mods: vt.KeyMods) -> Option<Msg> {
         'l' => .Some(.ToggleSidebar)
         'g' => .Some(.Tile)
         'r' => .Some(.RenameFocused)
+        'k' => .Some(.ToggleTasks)
         _ => .None
     }
 }
