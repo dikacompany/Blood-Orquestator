@@ -1,4 +1,6 @@
+# build
 .blood/
+dist/
 *.exe
 *.dll
 *.pdb
@@ -6,4 +8,47 @@
 *.exp
 *.o
 *.obj
-dist/
+*.ilk
+*.log
+
+# coding agents: settings, memory and local instructions
+.claude/
+.claude.json
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+.cursor/
+.aider*
+.codex/
+
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.snk
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets*
+
+# the app's own settings, if copied here
+config.json
+config.json.bad
+
+# editors and system
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.swp
+*~
+__pycache__/
+*.pyc
+Thumbs.db
+desktop.ini
+.DS_Store
