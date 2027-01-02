@@ -182,6 +182,14 @@ fn Host.carry_out(mut h: Host, msg: Msg, now: u64)
             if h.elevate(arguments_for(folder, h.model.prompt_shell), now) { h.model.prompt = .None }
         }
         .OpenAsAdmin => { if h.elevate("", now) { h.model.settings = false } }
+        .AddCommand => {
+            let text = match orquestator.win.Desktop.add_command() {
+                .Added => h.model.words.command_added.clone()
+                .Updated => h.model.words.command_updated.clone()
+                .Failed => h.model.words.command_failed.clone()
+            }
+            h.say(text, now)
+        }
         .CancelPath => h.model.prompt = .None
         .BrowseFolder => {
             if orquestator.win.Desktop.pick(.Folder, h.model.words.pick_folder, here) is .Some(path) {

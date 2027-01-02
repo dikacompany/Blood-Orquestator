@@ -30,6 +30,11 @@ pub struct Words {
     pub admin_active: str
     pub admin_here: str
     pub admin_failed: str
+    pub command: str
+    pub command_add: str
+    pub command_added: str
+    pub command_updated: str
+    pub command_failed: str
     pub open_in_tab: str
     pub forget: str
     pub name_field: str
@@ -139,6 +144,11 @@ const ENGLISH: Words = Words {
     admin_active: "active",
     admin_here: "as administrator",
     admin_failed: "it wasn't opened as administrator",
+    command: "bo command",
+    command_add: "add to PATH",
+    command_added: "done: type bo in any folder to open it here. Consoles that were already open don't know it yet",
+    command_updated: "bo was already in the PATH; now it opens this copy of the program",
+    command_failed: "bo couldn't be added to the PATH",
     open_in_tab: "Open in a new tab",
     forget: "Remove from the list",
     name_field: "console name",
@@ -248,6 +258,11 @@ const SPANISH: Words = Words {
     admin_active: "activo",
     admin_here: "como administrador",
     admin_failed: "no se abrió como administrador",
+    command: "comando bo",
+    command_add: "añadir al PATH",
+    command_added: "listo: escribe bo en cualquier carpeta para abrirla aquí. Las consolas ya abiertas aún no lo conocen",
+    command_updated: "bo ya estaba en el PATH; ahora abre esta copia del programa",
+    command_failed: "no se pudo añadir bo al PATH",
     open_in_tab: "Abrir en una pestaña nueva",
     forget: "Quitar de la lista",
     name_field: "nombre de la consola",

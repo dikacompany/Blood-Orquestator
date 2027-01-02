@@ -69,11 +69,13 @@ check the download.
 ```sh
 blood-orquestator.exe                              # starts empty
 blood-orquestator.exe C:\project C:\other notes.md  # opens each one in a pane
+bo                                                 # a console here, in the window already open
 ```
 
 | Action | How |
 |---|---|
-| Open a console | **+ console**, then type the path or press *browse* |
+| Open a console | **+ console**, then type the path or press *browse*. A double click on the path selects all of it |
+| Open a console from another terminal | Type `bo` in any folder, in a terminal or in the Explorer address bar, and it opens in the window that is already open, or in a new one. `bo C:\project notes.md` opens those instead. Press *add to PATH* in the settings once |
 | Open a saved folder | Click its name; `↗` opens it in another tab |
 | Change sizes | Drag a divider: aligned ones move together. At a crossing you move both axes. With `Shift` you move only the piece you touch |
 | Even out sizes | Double-click the divider |
@@ -134,6 +136,7 @@ The gear at the bottom of the sidebar, or `Ctrl+,`:
 | Keep running while moving | The app moves its windows itself, because Windows pauses a program while its window is dragged. Dropping a window on an edge of the screen still snaps it: the top maximizes, the sides take half and the corners a quarter. Turn it off to get back Windows' own snapping, with its preview and layouts |
 | Window opacity | From 70% to 100%. 98% by default. Only backgrounds become translucent |
 | Administrator | Opens another window as administrator, and so are all its consoles. This one stays as it is |
+| `bo` command | Writes `bo.cmd` in `%LOCALAPPDATA%\Blood-Orquestator\bin` adds that folder to your user PATH and registers it for the Explorer address bar. Terminals opened afterwards know it. If you move the program, press it again |
 | Look for updates | Asks GitHub for a new version when it starts and every 6 hours. You choose to update or to skip that version. The download is checked against its SHA-256, and the new version starts the next time you open the program. Turned off, the program never contacts GitHub on its own |
 
 Settings are in `%APPDATA%\Blood-Orquestator\config.json`, and the tasks next to it in `tasks.json`. For `cmd` it runs the program in the

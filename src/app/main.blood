@@ -1,13 +1,14 @@
 /// `blood-orquestator [folder | file.md]...` opens each one side by side. `--shot FILE SECONDS`
 /// saves a picture of the window after that time and exits. `--shell CODE` chooses the shell of the
-/// consoles it opens, by the name the settings use.
+/// consoles it opens, by the name the settings use. `--join` hands the paths to the window that is
+/// already open, if there is one, instead of opening another: it is what the `bo` command runs.
 namespace orquestator.app
 
 const WINDOW_W: f32 = 1280.0
 const WINDOW_H: f32 = 780.0
 const SECOND_NS: u64 = 1000000000
 
-struct Options { paths: Vec<str> = [], shot: Option<str> = .None, after_ns: u64 = 0, shell: Option<orquestator.console.Shell> = .None }
+struct Options { paths: Vec<str> = [], shot: Option<str> = .None, after_ns: u64 = 0, shell: Option<orquestator.console.Shell> = .None, join: bool = false }
 
 fn parse(args: Vec<str>) -> Options {
     let o = Options {}
@@ -20,6 +21,9 @@ fn parse(args: Vec<str>) -> Options {
         } else if args[i] == "--shell" && i + 1 < args.len() {
             o.shell = orquestator.console.shell_of(args[i + 1])
             i += 2
+        } else if args[i] == "--join" {
+            o.join = true
+            i += 1
         } else { o.paths.push(args[i].clone()); i += 1 }
     }
     o
@@ -54,6 +58,8 @@ pub fn main() -> u8 {
         orquestator.store.Settings.AppData, orquestator.win.Native, orquestator.win.TitleBar.Windows
     } {
         let options = parse(std.os.args())
+        let full: Vec<str> = [std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() } for path in options.paths]
+        if options.join && orquestator.win.Drops.forward(full) { return 0 }
         let Loaded { saved, trouble } = load_settings()
         let opening = Opening {
             key: 1, title: "Blood-Orquestator", w: WINDOW_W, h: WINDOW_H, shells: orquestator.console.installed(), floating: false, mode: standard(false)
@@ -67,9 +73,8 @@ pub fn main() -> u8 {
         host.model.elevated = orquestator.win.Desktop.is_elevated()
         let start = std.sys.Clock.now()
         let shell = options.shell ?? host.model.usual_shell()
-        for path in options.paths {
-            let full = std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() }
-            if orquestator.store.is_markdown(full) { host.open_document(full, start) } else { host.open_console(full, "", shell, .None, start) }
+        for path in full {
+            if orquestator.store.is_markdown(path) { host.open_document(path, start) } else { host.open_console(path, "", shell, .None, start) }
         }
         let _ = host.read_tasks(start)
         host.refresh_documents()

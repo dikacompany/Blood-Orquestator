@@ -3,7 +3,7 @@ namespace orquestator.app
 const CARD_W: f32 = 340.0
 const SLIDER_W: f32 = 210.0
 /// What the whole panel takes. A shorter window scrolls it.
-const CARD_H: f32 = 485.0
+const CARD_H: f32 = 523.0
 
 fn settings_card() -> ui.Id { ui.key("root").child("settings_place").child("settings_card") }
 
@@ -95,6 +95,9 @@ fn draw_rows(m: Model, mut v: ui.View<Input>) {
         if m.elevated { v.text("active", m.words.admin_active, styled(mut v, orquestator.theme.text(orquestator.theme.RED_BRIGHT, 12.0))) } else {
             v.button_styled("open", m.words.admin_open, styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK)), .Do(.OpenAsAdmin))
         }
+    }
+    setting(mut v, "command", m.words.command) { mut v =>
+        v.button_styled("add", m.words.command_add, styled(mut v, orquestator.theme.button(orquestator.theme.RAISED, orquestator.theme.INK)), .Do(.AddCommand))
     }
 }
 

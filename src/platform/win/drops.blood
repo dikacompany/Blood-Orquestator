@@ -6,13 +6,17 @@ pub extern service DropsNative {
     fn accept(window: Option<WindowHandle>) = "orquestator_accept_drops"
     fn has(window: Option<WindowHandle>) -> i32 = "orquestator_has_drop"
     fn take(window: Option<WindowHandle>, mut out: [u8]) -> u64 = "orquestator_take_drop"
+    fn forward(paths: [u8]) -> i32 = "orquestator_forward"
 }
 
-/// Files dragged in from the Explorer.
+/// Files dragged in from the Explorer, and folders another copy of the program passes on.
 pub service Drops {
     fn accept(host: u64)
     /// The paths dropped since the last time, usually none.
     fn take(host: u64) -> Vec<str>
+    /// Gives the paths to a window of the program that is already open, which takes them like a
+    /// drop. False when there is none.
+    fn forward(paths: Vec<str>) -> bool
 }
 
 pub layer Drops.Windows: Drops needs { Native, DropsNative } {
@@ -25,5 +29,14 @@ pub layer Drops.Windows: Drops needs { Native, DropsNative } {
         if len == 0 || len > MAX_DROP_BYTES { return [] }
         let text = std.text.from_utf8_lossy(out.view_of()[0..len])
         [line.clone() for line in text.split("\n") if !line.is_empty()]
+    }
+    fn forward(paths: Vec<str>) -> bool {
+        let text = ""
+        for path in paths {
+            if path.is_empty() || path.contains("\n") { continue }
+            if !text.is_empty() { text.push("\n") }
+            text.push(path)
+        }
+        !text.is_empty() && text.len() <= MAX_DROP_BYTES && DropsNative.forward(text) != 0
     }
 }

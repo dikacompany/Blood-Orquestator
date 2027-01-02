@@ -140,7 +140,21 @@ fn Host.on_down(mut h: Host, ev: ui.engine.HostEvent, now: u64)
             }
         }
     }
-    if is_left(ev) { h.scene_pressed = true; h.to_scene(ev) }
+    if is_left(ev) {
+        h.scene_pressed = true
+        h.to_scene(ev)
+        h.select_on_release = double && h.model.prompt is .Some(_) && h.on_rect(prompt_field(), x, y)
+    }
+}
+
+fn Host.on_rect(h: Host, id: ui.Id, x: f32, y: f32) -> bool {
+    match h.scene.rect_of(id) { .Some(r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h, .None => false }
+}
+
+/// Like Ctrl+A in the field that has the focus.
+fn Host.select_field(mut h: Host) needs { ui.WindowHost } {
+    h.scene.input_with(mut h.model, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+    h.model.dirty = true
 }
 
 /// True over the header of `pane`, where its name is.
@@ -245,7 +259,11 @@ fn Host.on_up(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowH
         return
     }
     if std.mem.replace(mut h.grabbed, .None) is .Some(pane) { h.to_console(pane, ev, now); return }
-    if h.scene_pressed && is_left(ev) { h.scene_pressed = false; h.to_scene(ev) }
+    if h.scene_pressed && is_left(ev) {
+        h.scene_pressed = false
+        h.to_scene(ev)
+        if std.mem.replace(mut h.select_on_release, false) { h.select_field() }
+    }
 }
 
 fn Host.on_scroll(mut h: Host, ev: ui.engine.HostEvent, now: u64) needs { ui.WindowHost, orquestator.win.Desktop, pty.PtySys, std.os.Libc } {

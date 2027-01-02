@@ -16,6 +16,8 @@ pub enum Msg {
     SetOpacity(f32), SetIdleFps(f32), KeepSettings
     /// Another window of the program as administrator: empty, or with a console in the typed path.
     OpenAsAdmin, SubmitAsAdmin
+    /// Puts the `bo` command in the user's PATH.
+    AddCommand
     ToggleTasks, AddTask, ChangeTask(orquestator.store.TaskChange)
     /// The project new tasks go to: 0 for none.
     AddProject, PickProject(u64)

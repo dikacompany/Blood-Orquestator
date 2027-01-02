@@ -10,6 +10,17 @@ pub extern service ShellNative {
     fn program(mut out: [u8]) -> u64 = "orquestator_program"
     fn relaunch() -> i32 = "orquestator_relaunch"
     fn is_elevated() -> i32 = "orquestator_is_elevated"
+    fn add_command() -> i32 = "orquestator_add_command"
+}
+
+/// How installing the `bo` command went.
+@derive(Copy, Eq, Show)
+pub enum CommandSetup {
+    /// Its folder is now in the user's PATH.
+    Added
+    /// It was already there; the command now opens this copy of the program.
+    Updated
+    Failed
 }
 
 @derive(Copy, Eq, Show)
@@ -30,6 +41,8 @@ pub service Desktop {
     fn program() -> str
     /// Opens the file at that path, which may be a newer version by now.
     fn relaunch() -> bool
+    /// Writes the `bo` command and puts its folder in the user's PATH.
+    fn add_command() -> CommandSetup
 }
 
 /// Anything else could run a program, and addresses come from documents and from console output.
@@ -55,4 +68,7 @@ pub layer Desktop.Windows: Desktop needs { ShellNative } {
     }
     fn relaunch() -> bool { ShellNative.relaunch() != 0 }
     fn is_elevated() -> bool { ShellNative.is_elevated() != 0 }
+    fn add_command() -> CommandSetup {
+        match ShellNative.add_command() { 1 => .Added, 2 => .Updated, _ => .Failed }
+    }
 }

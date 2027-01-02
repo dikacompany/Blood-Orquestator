@@ -23,6 +23,9 @@ struct Host {
     /// The pane that took the mouse button, until it is released.
     grabbed: Option<u64> = .None
     scene_pressed: bool = false
+    /// A double click on the path field: all its text is selected when the button comes up, so
+    /// nothing the field does with the click undoes it.
+    select_on_release: bool = false
     last_press: u64 = 0
     /// The last press was the second one in the same place.
     double: bool = false

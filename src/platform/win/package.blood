@@ -8,9 +8,9 @@ Package {
     ffi: Ffi {
         symbols: ["blood_win_hwnd_for_host", "blood_win_set_titlebar", "blood_win_set_window_opacity", "orquestator_*"]
         windows: Link {
-            c_sources: ["native/shell.c", "native/screens.c", "native/placement.c", "native/drops.c", "native/pictures.c", "native/web.c"]
+            c_sources: ["native/shell.c", "native/screens.c", "native/placement.c", "native/drops.c", "native/pictures.c", "native/web.c", "native/command.c"]
             c_flags: ["-std=c23", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DCOBJMACROS"]
-            libs: ["shell32", "ole32", "uuid", "user32", "comctl32", "dwmapi", "windowscodecs", "winhttp"]
+            libs: ["shell32", "ole32", "uuid", "user32", "comctl32", "dwmapi", "windowscodecs", "winhttp", "advapi32"]
         }
     }
 }

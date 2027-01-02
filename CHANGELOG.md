@@ -3,6 +3,18 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2027-01-01
+
+### Added
+
+- The `bo` command: typed in any folder, in a terminal or in the Explorer address bar, it opens a console there in the window that is already open.
+  *Add to PATH* in the settings installs it for the user.
+- `--join` hands the paths to the window that is already open instead of opening another.
+
+### Changed
+
+- A double click on the path of a new console selects all of it.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

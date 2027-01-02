@@ -70,11 +70,13 @@ SHA-256 para comprobar la descarga.
 ```sh
 blood-orquestator.exe                               # empieza vacío
 blood-orquestator.exe C:\proyecto C:\otro notas.md  # abre cada uno en un panel
+bo                                                  # una consola aquí, en la ventana ya abierta
 ```
 
 | Acción | Cómo |
 |---|---|
-| Abrir una consola | **+ consola** y escribe la ruta o pulsa *examinar* |
+| Abrir una consola | **+ consola** y escribe la ruta o pulsa *examinar*. Con doble clic en la ruta la seleccionas entera |
+| Abrir una consola desde otra terminal | Escribe `bo` en cualquier carpeta, en una terminal o en la barra de direcciones del Explorador, y se abre en la ventana que ya está abierta, o en una nueva. `bo C:\proyecto notas.md` abre esos en su lugar. Antes, pulsa una vez *añadir al PATH* en los ajustes |
 | Abrir un directorio guardado | Clic en su nombre; `↗` lo abre en otra pestaña |
 | Cambiar tamaños | Arrastra un divisor: los alineados se mueven juntos. En un cruce mueves los dos ejes. Con `Shift` mueves solo el tramo que tocas |
 | Igualar tamaños | Doble clic en el divisor |
@@ -136,6 +138,7 @@ La tuerca al pie de la barra lateral, o `Ctrl+,`:
 | No pausar al mover | El programa mueve sus propias ventanas, porque Windows lo pausa mientras las arrastras. Al soltar una ventana en un borde de la pantalla se sigue acoplando: arriba maximiza, a los lados ocupa la mitad y en las esquinas un cuarto. Apágalo para recuperar el acople de Windows, con su vista previa y sus diseños |
 | Opacidad de la ventana | Del 70 % al 100 %. Por defecto, 98 %. Solo los fondos se vuelven translúcidos |
 | Administrador | Abre otra ventana como administrador, y con ella todas sus consolas. Esta se queda como está |
+| Comando `bo` | Escribe `bo.cmd` en `%LOCALAPPDATA%\Blood-Orquestator\bin` añade esa carpeta a tu PATH de usuario y lo registra para la barra de direcciones del Explorador. Las terminales que abras después lo conocen. Si mueves el programa, púlsalo otra vez |
 | Buscar actualizaciones | Pregunta a GitHub si hay una versión nueva al abrir el programa y cada 6 horas. Tú eliges actualizar u omitir esa versión. La descarga se comprueba con su SHA-256, y la versión nueva empieza la próxima vez que abras el programa. Apagado, el programa nunca contacta con GitHub por su cuenta |
 
 Los ajustes están en `%APPDATA%\Blood-Orquestator\config.json`, y las tareas al lado, en `tasks.json`. Para `cmd` se usa el programa de la

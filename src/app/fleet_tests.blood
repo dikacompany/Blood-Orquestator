@@ -34,6 +34,7 @@ layer Quiet: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.Pl
     fn decode(_path: str) -> Option<orquestator.win.Pixels> { .None }
     fn accept(_host: u64) {}
     fn take(_host: u64) -> Vec<str> { [] }
+    fn forward(_paths: Vec<str>) -> bool { false }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
@@ -41,6 +42,7 @@ layer Quiet: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.Pl
     fn is_elevated() -> bool { false }
     fn program() -> str { "" }
     fn relaunch() -> bool { false }
+    fn add_command() -> orquestator.win.CommandSetup { .Failed }
     fn shape(_host: u64, _height: f32, _buttons: [f32]) -> bool { true }
     fn load() -> orquestator.store.Saved fails { orquestator.store.StoreError } { orquestator.store.Saved {} }
     fn save(_saved: orquestator.store.Saved) fails { orquestator.store.StoreError } {}
@@ -339,6 +341,7 @@ layer Still: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.De
     fn decode(_path: str) -> Option<orquestator.win.Pixels> { .None }
     fn accept(_host: u64) {}
     fn take(_host: u64) -> Vec<str> { [] }
+    fn forward(_paths: Vec<str>) -> bool { false }
     fn pick(_what: orquestator.win.Pick, _title: str, _from: str) -> Option<str> { .None }
     fn browse(_address: str) -> bool { false }
     fn reveal(_path: str) -> bool { false }
@@ -346,6 +349,7 @@ layer Still: orquestator.win.Pictures, orquestator.win.Drops, orquestator.win.De
     fn is_elevated() -> bool { false }
     fn program() -> str { "" }
     fn relaunch() -> bool { false }
+    fn add_command() -> orquestator.win.CommandSetup { .Failed }
     fn shape(_host: u64, _height: f32, _buttons: [f32]) -> bool { true }
     fn load() -> orquestator.store.Saved fails { orquestator.store.StoreError } { orquestator.store.Saved {} }
     fn save(_saved: orquestator.store.Saved) fails { orquestator.store.StoreError } {}
@@ -525,5 +529,32 @@ test "a saved folder opens with its own shell, and one that is gone gives way to
         assert all
         assert same
         assert fallback
+    }
+}
+
+@target(os: "windows")
+test "a double click in the path field selects all of it, so typing replaces it" {
+    provide { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Host, Desk1, Quiet } {
+        let h = Host.open(Opening {
+            key: 1, title: "test", w: 1200.0, h: 700.0, shells: orquestator.console.installed(), floating: false, mode: .Headless {}
+        }, orquestator.store.Saved { blood: false })
+        let ms: u64 = 1000000
+        h.show(1000 * ms)
+        h.model.inbox.push(.Do(.AskPath))
+        h.answer(1000 * ms)
+        h.model.prompt = .Some("C:\\Windows\\System32")
+        h.show(1010 * ms)
+        let r = h.scene.rect_of(prompt_field()) ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+        let (x, y) = (r.x + r.w * 0.8, r.y + r.h / 2.0)
+        h.on_event(at(ui.engine.EV_DOWN, x, y), 1100 * ms)
+        h.on_event(at(ui.engine.EV_UP, x, y), 1150 * ms)
+        h.on_event(at(ui.engine.EV_DOWN, x, y), 1250 * ms)
+        h.on_event(at(ui.engine.EV_UP, x, y), 1300 * ms)
+        h.on_event(ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0, a: 0, b: 0x44, t_ns: 0 }, 1400 * ms)
+        h.answer(1400 * ms)
+        let typed = h.model.prompt.clone() ?? ""
+        h.close()
+        assert r.w > 0.0
+        std.test.assert_eq("typed", typed, "D")
     }
 }
